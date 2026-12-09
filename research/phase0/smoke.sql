@@ -1,0 +1,14 @@
+select sqlite_version(), sqlite_source_id();
+create table t(a integer primary key, b text, c real);
+with recursive n(i) as (select 1 union all select i+1 from n where i<2000) insert into t select i, 'row'||i, i*1.5 from n;
+create index tb on t(b);
+select count(*), sum(a), avg(c), max(b) from t;
+select 9223372036854775807, -9223372036854775807-1, 4294967296*3, 1e300*10, 0.1+0.2, 1.0/3, round(2.5), 123456789012345678;
+select a,b,c from t where b like 'row19_7' order by c desc limit 3;
+select json_extract('{"a":[1,2,{"b":3.25}]}', '$.a[2].b'), json_array(1,'x',null);
+select date('2026-12-09','+30 days'), strftime('%s','2038-01-19 03:14:08'), julianday('2000-01-01');
+select x.a, y.a from t x join t y on y.a = x.a*2 where x.a between 10 and 12;
+select printf('%.15g %d %lld %s %08.3f', 3.141592653589793, 42, 1099511627776, 'str', 2.5);
+select group_concat(a) over (order by a rows between 1 preceding and 1 following) from t where a<5;
+pragma integrity_check;
+select ((((((((((1+2)*3)-4)*5)+6)*7)-8)*9)+10)*11) + (select count(*) from (select * from t where a in (select a from t where c > 100 group by b having count(*)=1)));

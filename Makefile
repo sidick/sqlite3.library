@@ -1,0 +1,79 @@
+# Host build and tests. The Amiga build is in Makefile.amiga.
+SQLITE  = third_party/sqlite
+CFLAGS  = -O2 -g -std=c99 -D_GNU_SOURCE -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -I$(SQLITE) \
+          -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h
+B       = build/host
+
+.PHONY: test-host test-lockmgr test-tsan test-asan clean
+test-host: test-lockmgr $(B)/vfs_test
+	$(B)/vfs_test
+
+test-lockmgr: $(B)/lockmgr_test
+	$(B)/lockmgr_test
+
+$(B)/lockmgr_test: test/lockmgr_test.c src/lockmgr.c src/lockmgr.h
+	$(CC) -O2 -Wall -Wextra -o $@ test/lockmgr_test.c src/lockmgr.c
+
+# SQLite itself is compiled once; it only changes with the pinned version or the options header
+$(B)/sqlite3.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h
+	$(CC) $(CFLAGS) -w -c -o $@ $(SQLITE)/sqlite3.c
+
+$(B)/vfs_test: test/vfs_test.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o src/*.h
+	$(CC) $(CFLAGS) -o $@ test/vfs_test.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o -lpthread
+
+# The same tests under the sanitizers. SQLite is rebuilt with them, which takes a minute.
+SAN = -O1 -g -fno-omit-frame-pointer -std=c99 -D_GNU_SOURCE -Isrc -I$(SQLITE) -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h -w
+define SANRULE
+build/$(1)/vfs_test: test/vfs_test.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c src/*.h $(SQLITE)/sqlite3.c
+	mkdir -p build/$(1)
+	$$(CC) $$(SAN) -fsanitize=$(2) -c -o build/$(1)/sqlite3.o $(SQLITE)/sqlite3.c
+	$$(CC) $$(SAN) -fsanitize=$(2) -o $$@ test/vfs_test.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c build/$(1)/sqlite3.o -lpthread
+endef
+$(eval $(call SANRULE,tsan,thread))
+$(eval $(call SANRULE,asan,address))
+test-tsan: build/tsan/vfs_test
+	build/tsan/vfs_test
+test-asan: build/asan/vfs_test
+	build/asan/vfs_test
+
+clean:
+	rm -rf build
+
+# ---- sqllogictest differential: the same scripts through stock SQLite and through ours -------------
+# The corpus is fetched sparsely into third_party/sqllogictest (tools/fetch-slt.sh).
+SLT     = third_party/sqllogictest
+SLTB    = build/slt
+SLTCF   = -O2 -g -std=gnu99 -w -DOMIT_ODBC=1 -DSQLITE_NO_SYNC=1 -I$(SQLITE) -I$(SLTB) -D_GNU_SOURCE
+
+$(SLTB)/runner-src: $(SLT)/src/sqllogictest.c
+	mkdir -p $(SLTB)
+	cp $(SLT)/src/sqllogictest.c $(SLT)/src/sqllogictest.h $(SLT)/src/slt_sqlite.c $(SLT)/src/slt_odbc3.c $(SLT)/src/md5.c $(SLTB)/
+	touch $@
+
+$(SLTB)/sqlite3-stock.o: $(SQLITE)/sqlite3.c
+	mkdir -p $(SLTB)
+	$(CC) -O2 -w -DSQLITE_NO_SYNC=1 -DSQLITE_THREADSAFE=0 -I$(SQLITE) -c -o $@ $<
+
+$(SLTB)/sqlite3-amiga.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h
+	mkdir -p $(SLTB)
+	$(CC) -O2 -w -DSQLITE_NO_SYNC=1 -D_GNU_SOURCE -Isrc -I$(SQLITE) -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h -c -o $@ $<
+
+$(SLTB)/runner-stock: $(SLTB)/runner-src $(SLTB)/sqlite3-stock.o
+	$(CC) $(SLTCF) -o $@ $(SLTB)/sqllogictest.c $(SLTB)/md5.c $(SLTB)/sqlite3-stock.o -lpthread
+
+$(SLTB)/slt-renamed.o: $(SLTB)/runner-src
+	$(CC) $(SLTCF) -Dmain=slt_main -c -o $@ $(SLTB)/sqllogictest.c
+
+$(SLTB)/runner-amiga: $(SLTB)/slt-renamed.o $(SLTB)/sqlite3-amiga.o test/slt_main.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c src/*.h
+	$(CC) $(SLTCF) -Isrc -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h -o $@ \
+	  $(SLTB)/slt-renamed.o $(SLTB)/md5.c test/slt_main.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(SLTB)/sqlite3-amiga.o -lpthread
+
+.PHONY: slt-host
+slt-host: $(SLTB)/runner-stock $(SLTB)/runner-amiga
+	tools/slt-compare.sh $(SLTB) $(SLT)/test
+
+# ---- the shell on the host, with our SQLite options and VFS (handy for reproducing a failure) -------
+$(B)/shell.o: $(SQLITE)/shell.c src/amiga_sqlite_config.h
+	$(CC) $(CFLAGS) -w -include amiga_sqlite_config.h -Dmain=sqlite_shell_main -c -o $@ $<
+$(B)/sqlite3-ours: $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o src/*.h
+	$(CC) $(CFLAGS) -o $@ $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o -lpthread

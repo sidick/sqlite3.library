@@ -1,0 +1,60 @@
+# Amiga build with the native cross compiler. The host tests are in Makefile.
+TOOLCHAIN ?= /opt/m68k-amigaos-gcc-16.2
+CC        = $(TOOLCHAIN)/bin/m68k-amigaos-gcc
+SIZE      = $(TOOLCHAIN)/bin/m68k-amigaos-size
+SQLITE    = third_party/sqlite
+B         = build/amiga
+# One library file for every 68020+: soft float, -Os (measured: FPU code gains almost nothing).
+CPU       = -m68020-60 -msoft-float -noixemul
+CFLAGS    = -Os $(CPU) -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -I$(SQLITE)
+SQLCFLAGS = $(CFLAGS) -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h -w
+
+OBJS = $(B)/sqlite3.o $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o
+
+.PHONY: all clean
+all: $(B)/sqlite3 $(B)/amiga_test $(B)/launcher $(B)/slt $(B)/exit_test
+
+$(B)/sqlite3.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h
+	@mkdir -p $(B)
+	$(CC) $(SQLCFLAGS) -c -o $@ $(SQLITE)/sqlite3.c
+
+$(B)/%.o: src/%.c src/*.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+# The shell is SQLite's own shell.c, built with the same options, main renamed.
+$(B)/shell.o: $(SQLITE)/shell.c src/amiga_sqlite_config.h
+	$(CC) $(SQLCFLAGS) -include amiga_sqlite_config.h -Dmain=sqlite_shell_main -c -o $@ $(SQLITE)/shell.c
+
+$(B)/shell_main.o: shell/shell_main.c src/*.h
+	$(CC) $(CFLAGS) -c -o $@ shell/shell_main.c
+
+$(B)/compat.o: shell/compat.c
+	$(CC) $(CFLAGS) -c -o $@ shell/compat.c
+
+$(B)/sqlite3: $(OBJS) $(B)/shell.o $(B)/shell_main.o $(B)/compat.o
+	$(CC) $(CPU) -o $@ $^ -lm
+	$(SIZE) $@
+
+$(B)/amiga_test: test/amiga_test.c $(OBJS) src/*.h
+	$(CC) $(CFLAGS) -o $@ test/amiga_test.c $(OBJS) -lm
+
+$(B)/launcher: test/launcher.c
+	$(CC) $(CFLAGS) -o $@ test/launcher.c
+
+$(B)/exit_test: test/exit_test.c $(OBJS) src/*.h
+	$(CC) $(CFLAGS) -o $@ test/exit_test.c $(OBJS) -lm
+
+# sqllogictest runner for the Amiga (corpus: tools/fetch-slt.sh). Same runner source as the host build.
+SLTSRC = third_party/sqllogictest/src
+$(B)/slt-renamed.o: $(SLTSRC)/sqllogictest.c
+	$(CC) $(CFLAGS) -w -DOMIT_ODBC=1 -DSQLITE_NO_SYNC=1 -Dmain=slt_main -I$(SLTSRC)/../../sqlite -c -o $@ $<
+$(B)/md5.o: $(SLTSRC)/md5.c
+	$(CC) $(CFLAGS) -w -c -o $@ $<
+$(B)/slt_main.o: test/slt_main.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(B)/slt: $(B)/slt-renamed.o $(B)/md5.o $(B)/slt_main.o $(OBJS)
+	$(CC) $(CPU) -o $@ $^ -lm
+
+clean:
+	rm -rf build/amiga

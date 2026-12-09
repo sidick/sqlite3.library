@@ -1,0 +1,41 @@
+# Stack
+
+## The problem
+
+A program started from the Shell has 4 KB of stack unless its user raised it, and that is what most
+clients will have. SQLite uses about that much for ordinary statements and far more for deeply nested
+SQL. On AmigaOS there is no memory protection, so running out of stack corrupts whatever lies below it
+instead of failing cleanly. (Seen in the first test on real AmigaOS: the same binary that passed under
+volamos with a 256 KB stack hung on a real machine with the default one.)
+
+So the library does not rely on the caller's stack. Entry points that can go deep check how much the caller
+has left and, if it is under about 8 KB, run the call on a 128 KB stack the library provides, using exec's
+`StackSwap()` (the technique AmiSSL uses). The switch is written in assembly: GCC 16 has been seen to
+optimise away the stores that C versions of it depend on. Status: designed, built in Phase 2.
+
+## How much is needed (measured)
+
+`research/phase0/stackprobe.c` fills the free stack with a pattern before each statement and reports the
+deepest byte touched; volamos's `--stack-report` agrees. Shipped configuration (3.55.0, `-Os`, expression
+depth 200, compound select 50, JSON depth 50):
+
+| Statement | Stack |
+|---|---|
+| Everything a person writes: create, insert, index, analyze, group by, sort, windows, joins up to 50 tables, update, delete, vacuum, integrity check, views, triggers, recursive triggers 1,000 deep, JSON | under 5 KB |
+| Nested expression, parentheses or a long chain (264 bytes per level) | about 55 KB at 199 levels |
+| Nested function calls (308 bytes per level) | about 66 KB at 199 levels |
+| `OR`/`AND` chain (72 bytes per level) | about 15 KB at 199 levels |
+| Views on views (344 bytes per level) | **71 KB at the limit** |
+| `UNION ALL` chain (508 bytes per term) | about 25 KB at 49 terms |
+| Nested JSON (88 bytes per level) | about 4 KB at 49 levels |
+
+The worst single construct is 71 KB, so 128 KB leaves about 1.8 times that. The levels of two constructs do
+add up (a view nested 199 deep whose body nests functions 199 deep would need about 137 KB), so a contrived
+statement can still exceed the stack. No real SQL does. For tools that need more, the stack size will be
+a setting in the library's preferences (planned, Phase 2), not a constant.
+
+## Why expression depth is 200
+
+At 50, 12 of 26 sqllogictest scripts fail with "Expression tree is too large": machine-generated queries
+chain `OR` far beyond that. At 100, 2 fail. At 200, none (and 500 and 1,000 pass too). 200 is the smallest
+round value the corpus does not trip, and the stack above is what it costs.
