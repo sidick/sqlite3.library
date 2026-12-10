@@ -43,8 +43,7 @@
 : ${LIMIT:=3600}
 : ${CUTS=40 97 151 230 333 418 560 702 876 1033 1500 2222 3001}
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
-case $LIMIT in [1-9]*) case $LIMIT in *[!0-9]*) LIMIT=;; esac;; *) LIMIT=;; esac
-[ -n "$LIMIT" ] || { echo "LIMIT: a whole number of seconds, more than 0"; exit 1; }
+case $LIMIT in ''|0*|*[!0-9]*|????????*) echo "LIMIT=$LIMIT: a whole number of seconds, 1 to 9999999"; exit 1;; esac
 case $(echo "$SYNC" | tr a-z A-Z) in FULL|2) SYNC=FULL;; EXTRA|3) SYNC=EXTRA;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
 make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/crash_test build/amiga/launcher > /dev/null || exit 1
 IDE='{"kind":"ide","unit":0}'
@@ -61,7 +60,7 @@ boot(){
   pid=$!; DEADLINE=$(( $(date +%s) + LIMIT ))
   i=0; while [ ! -s $R/ccp.json ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
   [ -s $R/ccp.json ] && return 0
-  kill $pid 2>/dev/null; wait $pid 2>/dev/null; return 1
+  kill9; return 1
 }
 # ctl: a call to the emulator, cut off at the run's DEADLINE (with 30 seconds' grace, for the
 # calls that clean up after it)
@@ -69,12 +68,12 @@ ctl(){
   grace=$(( DEADLINE - $(date +%s) )); [ $grace -lt 30 ] && grace=30
   perl -e 'alarm shift; exec @ARGV' $grace copperline-ctl --info $R/ccp.json "$@"
 }
-# kill: the emulator gone, at once; pid is forgotten once reaped, so it is never signalled again
+# kill9: the emulator gone, at once; pid is forgotten once reaped, so it is never signalled again
 kill9(){ [ -n "$pid" ] && { kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; }; pid=; }
 # stop: shut the emulator down, killing it if it has not gone in 10 seconds
 stop(){
   [ -n "$pid" ] || return
-  ctl shutdown > /dev/null 2>&1
+  perl -e 'alarm shift; exec @ARGV' 10 copperline-ctl --info $R/ccp.json shutdown > /dev/null 2>&1
   i=0; while kill -0 $pid 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
   kill9
 }
@@ -83,10 +82,10 @@ shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/${1:-
 # runto T [NAME]: run the machine to T emulated seconds. Stops on the way (the program's load) end a
 # run_until early, so it is asked again while the clock moves on; 10 calls in a row without that is
 # a halt. The writer (from the boot) and the checker (from the reset) each have LIMIT seconds of
-# the host's time, and a call still going then is cut off. False if the machine does not get to T, with STOPPED saying why: the guest halted, the
-# emulator exited, or the time ran out. copperline-ctl prints each message as one line of JSON; the
-# reply is the one with "result".
-# NAME, if given, names the screenshot taken when the time runs out (default end).
+# the host's time, and a call still going then is cut off (NAME, if given, names the screenshot
+# taken then; default end). False if the machine does not get to T, with STOPPED saying why: the
+# guest halted, the emulator exited, or the time ran out. copperline-ctl prints each message as one
+# line of JSON; the reply is the one with "result".
 runto(){
   k=0; now=
   while [ $k -lt 10 ]; do
