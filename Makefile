@@ -7,6 +7,7 @@ B       = build/host
 .PHONY: test-softfloat-68k test-host test-lockmgr test-localtime test-softfloat test-softfloat-full test-tsan test-asan clean
 test-host: test-lockmgr test-localtime test-softfloat $(B)/vfs_test
 	$(B)/vfs_test
+	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ] && command -v volamos >/dev/null; then $(MAKE) test-softfloat-68k; else echo 'test-softfloat-68k skipped: needs the 68k toolchain and volamos'; fi
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) test-abi; else echo 'test-abi skipped: no 68k toolchain at $(TOOLCHAIN)'; fi
 
 test-localtime: test/localtime_test.c src/os_time.c
@@ -31,7 +32,7 @@ test-softfloat-68k: test/softfloat_golden.c
 	$(CC) -O2 -o $(B)/softfloat_golden test/softfloat_golden.c -lm
 	$(B)/softfloat_golden $(B)/softfloat.vec 300000
 	$(MAKE) -f Makefile.amiga build/amiga/softfloat_68k
-	volamos -V WORK:$(CURDIR)/build --cpu 68020 --stack 64K $(B:host=amiga)/softfloat_68k WORK:host/softfloat.vec
+	volamos -V 'VEC:$(CURDIR)/$(B)' --cpu 68020 --stack 64K build/amiga/softfloat_68k VEC:softfloat.vec
 
 test-lockmgr: $(B)/lockmgr_test
 	$(B)/lockmgr_test

@@ -61,10 +61,19 @@ int main(int argc, char **argv)
       rec(f, 5, (uint64_t)v, 0, bits((double)v));
       rec(f, 6, u, 0, bits((double)u));
       rec(f, 11, (uint64_t)(uint32_t)(int32_t)v, 0, bits((double)(int32_t)v));
-      if( !isnan(a) ){
-        if( a > -2147483649.0 && a < 2147483648.0 ) rec(f, 9, bits(a), 0, (uint32_t)(int32_t)a);
-        if( a >= -9223372036854775808.0 && a < 9223372036854775808.0 ) rec(f, 7, bits(a), 0, (uint64_t)(int64_t)a);
-        if( a > -1.0 && a < 18446744073709551616.0 ) rec(f, 8, bits(a), 0, (uint64_t)a);
+      /* To integers: truncate, saturate, NaN as 0, negative to unsigned as 0. Written out here, not taken from the
+      ** host's casts, which are undefined for exactly the values that matter. */
+      {
+        int64_t i64; uint64_t u64v; int32_t i32;
+        if( isnan(a) ){ i64 = 0; u64v = 0; i32 = 0; }
+        else{
+          i64 = a >= 9223372036854775808.0 ? INT64_MAX : a < -9223372036854775808.0 ? INT64_MIN : (int64_t)a;
+          u64v = a >= 18446744073709551616.0 ? UINT64_MAX : a <= -1.0 ? 0 : a < 0 ? 0 : (uint64_t)a;
+          i32 = a >= 2147483648.0 ? INT32_MAX : a <= -2147483649.0 ? INT32_MIN : (int32_t)a;
+        }
+        rec(f, 9, bits(a), 0, (uint32_t)i32);
+        rec(f, 7, bits(a), 0, (uint64_t)i64);
+        rec(f, 8, bits(a), 0, u64v);
       }
       { uint32_t fb = (uint32_t)rnd(); float fl; memcpy(&fl, &fb, 4); rec(f, 10, fb, 0, bits((double)fl)); }
     }

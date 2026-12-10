@@ -15,15 +15,18 @@ answers them with calls into `mathieeedoubbas.library`. That has two problems fo
 `src/softfloat.c` gives IEEE 754 binary64 results bit for bit: round to nearest even, subnormals,
 infinities, NaN, signed zero. The one exception is the *payload and sign of a NaN*: an invalid operation
 (`inf - inf`, `0 * inf`, `0 / 0`) gives the canonical quiet NaN `0x7FF8000000000000`, and an operation
-on a NaN gives that too, where hardware differs between machines (x86 sets the sign bit, and propagates a
-input's payload). SQLite turns a NaN into NULL, so it cannot show. Division, multiplication, addition, subtraction, negation, the six
+on a NaN gives that too, where hardware differs between machines (x86 sets the sign bit and propagates an
+input's payload). SQLite turns a NaN into NULL, so it cannot show.
+
+Implemented: division, multiplication, addition, subtraction, negation, the six
 comparisons and the unordered test, conversions from and to 32- and 64-bit integers (to integers:
 truncating, saturating, NaN as 0), and float to double. Integers only, no operation on `double`.
 
 ## How it is tested
 
 `make test-softfloat` is a few seconds (1 million random pairs); `make test-softfloat-full` is the 667 million
-below, which is the one to run after touching the code. 
+below, which is the one to run after touching the code (`make test-host` also runs the 68k check when it can).
+
 `make test-softfloat` builds the same file on the host as `sf_adddf3` and so on and compares each result
 with the host's own arithmetic, bit for bit (a NaN need only be a NaN). 667 million checks: every pair
 of 30 special values (zeros, subnormals, the smallest and largest normal, ones, infinities, NaNs, halves

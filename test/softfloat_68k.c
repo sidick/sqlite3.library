@@ -39,14 +39,16 @@ int main(int argc, char **argv)
       case 9: got = (u32)(int)a; break;
       case 10: { u32 fb = r[2]; float fl; memcpy(&fl, &fb, 4); got = bits((double)fl); break; }
     }
-    ok = got==want || (op<=3 && isnan_bits(got) && isnan_bits(want)) || (op==10 && isnan_bits(got) && isnan_bits(want));
-    if( op==9 ) ok = (u32)got==(u32)want;
+    ok = got==want || ((op<=3 || op==10) && isnan_bits(got) && isnan_bits(want));   /* a NaN need only be a NaN */
+    if( op==9 ) ok = (u32)got==(u32)want;                                             /* the 32-bit result */
     n++;
     if( !ok && bad++ < 10 ) printf("FAIL op %lu: %08lx%08lx op %08lx%08lx = %08lx%08lx want %08lx%08lx\n", (unsigned long)op,
         (unsigned long)r[1], (unsigned long)r[2], (unsigned long)r[3], (unsigned long)r[4],
         (unsigned long)(got >> 32), (unsigned long)got, (unsigned long)(want >> 32), (unsigned long)want);
   }
+  if( !feof(f) || ferror(f) ) bad++;                 /* a trailing partial record, or a read error */
   fclose(f);
+  if( n==0 ){ printf("softfloat on the 68k: no vectors read\n"); return 10; }
   printf("softfloat on the 68k: %ld checks, %ld failures\n", n, bad);
   return bad != 0;
 }
