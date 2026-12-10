@@ -4,9 +4,10 @@
 #   ROM        Kickstart ROM (default: volamos's A1200 3.1, 40.68)
 #   NO_VBCC    skip the vbcc client run (it needs the system math libraries)
 #   STACK      the caller's stack in bytes (default 262144; the library must also work with 4096)
+#   MATHLIB    mathieeedoubbas.library for the vbcc client and the shell (their own arithmetic and strtod use it)
 #   MULTI_DB, MULTI_N, MULTI_K   the multi-program test's database (RAM:multi.db), workers (4), transactions each (25)
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
-make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/lib_dead build/amiga/link_client build/amiga/lib_multi build/amiga/stack_setting build/amiga/launcher $([ -n "$NO_VBCC" ] || echo build/amiga/abi_client_vbcc) > /dev/null || exit 1
+make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/lib_dead build/amiga/link_client build/amiga/lib_multi build/amiga/stack_setting build/amiga/sqlite3 build/amiga/launcher $([ -n "$NO_VBCC" ] || echo build/amiga/abi_client_vbcc) > /dev/null || exit 1
 make build/host/abi_ref > /dev/null && build/host/abi_ref > build/host/abi_ref.out
 : ${ROM:=$HOME/src/volamos/assets/amiga-os-310-a1200.rom}
 RUN=${RUN:-build/libtest}; rm -rf $RUN; mkdir -p $RUN/libs
@@ -58,3 +59,20 @@ copperline --model A1200 --fast 8M --noaudio --run $S/launcher --run-args "--log
 rc=$?
 cat $S/stack.log 2>/dev/null
 [ $rc -eq 0 ] && grep -q ": ok$" $S/stack.log || { echo "stack setting test FAILED (copperline exit $rc; screen in $S/end.png)"; exit 1; }
+
+# The shell, using the library: test/shell_test.sql must print what the host shell prints (make test-shell-volamos
+# makes the reference). The shell's strtod and atof are libnix's, which use the system math library, and libnix
+# opens locale.library for it; both are in any installed system's LIBS:, but not on the minimal boot volume.
+if [ -f "$MATHLIB" ] && [ -f $(dirname $MATHLIB)/locale.library ]; then
+  make build/host/sqlite3-ours > /dev/null && (cd test && ../build/host/sqlite3-ours -batch :memory: ".read shell_test.sql" > ../build/host/shell_ref.out 2> ../build/host/shell_ref.err)
+  H=$RUN/shell; rm -rf $H; mkdir -p $H/libs; cp build/amiga/sqlite3.library $MATHLIB $(dirname $MATHLIB)/locale.library $H/libs/ && cp build/amiga/sqlite3 build/amiga/launcher test/shell_test.sql $H/
+  copperline --model A1200 --fast 8M --noaudio --run $H/launcher --run-args "--log RunProg:shell.log RunProg:sqlite3 -batch :memory: \".read RunProg:shell_test.sql\"" \
+    --run-stack 4096 --exit-on-return --screenshot-after 300 $H/end.png $ROM > /dev/null 2> $H/err.txt
+  # Only the output is compared here: libnix sends stderr to the console, which the launcher's log does not
+  # catch on 3.1. The error lines are compared under volamos (make test-shell-volamos).
+  diff -a build/host/shell_ref.out $H/shell.log > $H/diff.txt \
+    && echo "real Kickstart: the shell over the library prints what the host shell does" \
+    || { echo "shell DIFFERS (see $H/diff.txt; screen in $H/end.png):"; head -10 $H/diff.txt; exit 1; }
+else
+  echo "shell not run on Kickstart: no $MATHLIB (and locale.library beside it)"
+fi

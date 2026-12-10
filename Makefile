@@ -4,11 +4,12 @@ CFLAGS  = -O2 -g -std=c99 -D_GNU_SOURCE -Wall -Wno-unused-parameter -Wno-missing
           -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h
 B       = build/host
 
-.PHONY: test-abi-volamos test-softfloat-68k test-host test-lockmgr test-localtime test-softfloat test-softfloat-full test-tsan test-asan clean
+.PHONY: test-abi-volamos test-shell-volamos test-softfloat-68k test-host test-lockmgr test-localtime test-softfloat test-softfloat-full test-tsan test-asan clean
 test-host: test-lockmgr test-localtime test-softfloat $(B)/vfs_test
 	$(B)/vfs_test
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ] && command -v volamos >/dev/null; then $(MAKE) test-softfloat-68k; else echo 'test-softfloat-68k skipped: needs the 68k toolchain and volamos'; fi
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ] && [ -x $(TOOLCHAIN)/bin/vc ] && command -v volamos >/dev/null; then $(MAKE) test-abi-volamos; else echo 'test-abi-volamos skipped: needs the 68k toolchain, vbcc and volamos'; fi
+	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ] && command -v volamos >/dev/null; then $(MAKE) test-shell-volamos; else echo 'test-shell-volamos skipped: needs the 68k toolchain and volamos'; fi
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) test-abi; else echo 'test-abi skipped: no 68k toolchain at $(TOOLCHAIN)'; fi
 
 test-localtime: test/localtime_test.c src/os_time.c
@@ -102,6 +103,9 @@ slt-host: $(SLTB)/runner-stock $(SLTB)/runner-amiga
 	tools/slt-compare.sh $(SLTB) $(SLT)/test
 
 # ---- the shell on the host, with our SQLite options and VFS (handy for reproducing a failure) -------
+# It is also the reference for the 68k shell that uses sqlite3.library: test-shell-volamos runs
+# test/shell_test.sql through both. AmigaOS has one output stream, so the 68k shell's error lines are
+# told from the rest by how they start and compared with the host's stderr.
 $(B)/shell.o: $(SQLITE)/shell.c src/amiga_sqlite_config.h
 	$(CC) $(CFLAGS) -w -include amiga_sqlite_config.h -Dmain=sqlite_shell_main -c -o $@ $<
 $(B)/sqlite3-ours: $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o src/*.h
@@ -228,3 +232,15 @@ test-abi-volamos: gen-sfdc $(B)/abi_ref
 	  && echo "abi: stack setting '4M' with 3 MB of memory falls back to the default: $$out" || { echo "abi: stack setting fallback: $$out"; exit 1; }
 	@out=$$(cd build && volamos --cpu 68020 --ram 3M --stack 1M --libs-dir vlib -V ENV:venv amiga/stack_setting 900 1024) \
 	  && echo "abi: ... and a caller with 1 MB of its own stays on it: $$out" || { echo "abi: stack setting fallback, big caller: $$out"; exit 1; }
+
+test-shell-volamos: $(B)/sqlite3-ours
+	$(MAKE) -f Makefile.amiga build/amiga/sqlite3.library build/amiga/sqlite3
+	@mkdir -p build/vlib && cp build/amiga/sqlite3.library build/vlib/
+	@# both exit with 1: the script has errors in it on purpose (and ends with a line each must reach)
+	@cd test && ../$(B)/sqlite3-ours -batch :memory: ".read shell_test.sql" > ../$(B)/shell_ref.out 2> ../$(B)/shell_ref.err; [ $$? -eq 1 ]
+	@(cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib -V T1:../test --cwd T1: amiga/sqlite3 -batch :memory: ".read shell_test.sql") \
+	  > $(B)/shell_lib.all 2>&1; rc=$$?; [ $$rc -eq 1 ] || { echo "shell: the 68k shell exited with $$rc"; tail -5 $(B)/shell_lib.all; exit 1; }
+	@grep -aEv '^(Parse error|Runtime error|Error) ' $(B)/shell_lib.all | diff -a $(B)/shell_ref.out - > $(B)/shell.diff \
+	  && grep -aE '^(Parse error|Runtime error|Error) ' $(B)/shell_lib.all | diff $(B)/shell_ref.err - >> $(B)/shell.diff \
+	  && echo "shell: the 68k shell over sqlite3.library (volamos, 4 KB stack) prints what the host shell does ($$(wc -l < $(B)/shell_ref.out | tr -d ' ') lines)" \
+	  || { echo "shell: differs from the host shell:"; head -20 $(B)/shell.diff; exit 1; }

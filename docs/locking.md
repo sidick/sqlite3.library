@@ -117,8 +117,17 @@ the ready list would then find a live task on neither and close its connections 
 another begins a write and exits without closing anything. All the writes must arrive, none of the dead
 one's, and the file must pass `integrity_check` (`tools/test-lib-on-amigaos.sh`, on Kickstart 3.1).
 
+Before closing a connection it reaps, the library clears its hooks (trace, commit, rollback, update,
+progress, busy, authorizer, collation-needed): closing rolls back an open transaction, which would call the
+rollback hook, and a dead client's code has been unloaded.
+
 Not covered:
 
+- Destructors of a dead client. SQLite calls them when the connection closes, and they cannot be cleared
+  without being called: the `xDestroy` of a function, collation or module the client registered, the
+  destructor of a value it bound to a statement left unfinalized, and a virtual table's `xDisconnect`. If
+  the client registered any of these and then died without closing, the reaper calls into its unloaded
+  code. (`SQLITE_STATIC` and `SQLITE_TRANSIENT` bindings and plain `sqlite3_create_function()` are safe.)
 - A program run from a Shell that exits *without* `CloseLibrary` (it forgot, or its exit handler did not run).
   A Shell runs the command in its own process, so the task and the token are still there, and the opener
   looks alive until that Shell ends. This is the ordinary AmigaOS rule that a program closes what it

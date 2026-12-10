@@ -13,7 +13,7 @@ SQLCFLAGS = $(CFLAGS) -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h -w
 OBJS = $(B)/sqlite3.o $(B)/softfloat.o $(B)/os_time.o $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o
 
 .PHONY: all clean
-all: $(B)/sqlite3.library $(B)/sqlite3 $(B)/amiga_test $(B)/launcher $(B)/slt $(B)/exit_test
+all: $(B)/sqlite3.library $(B)/sqlite3 $(B)/sqlite3-static $(B)/amiga_test $(B)/launcher $(B)/slt $(B)/exit_test
 
 $(B)/sqlite3.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h
 	@mkdir -p $(B)
@@ -28,7 +28,8 @@ $(B)/softfloat.o: src/softfloat.c
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -O3 -c -o $@ $<
 
-# The shell is SQLite's own shell.c, built with the same options, main renamed.
+# The static shell is SQLite's own shell.c with SQLite linked in, built with the same options, main renamed.
+# (The shell that uses sqlite3.library is $(B)/sqlite3, below.)
 $(B)/shell.o: $(SQLITE)/shell.c src/amiga_sqlite_config.h
 	$(CC) $(SQLCFLAGS) -include amiga_sqlite_config.h -Dmain=sqlite_shell_main -c -o $@ $(SQLITE)/shell.c
 
@@ -38,7 +39,7 @@ $(B)/shell_main.o: shell/shell_main.c src/*.h
 $(B)/compat.o: shell/compat.c
 	$(CC) $(CFLAGS) -c -o $@ shell/compat.c
 
-$(B)/sqlite3: $(OBJS) $(B)/shell.o $(B)/shell_main.o $(B)/compat.o
+$(B)/sqlite3-static: $(OBJS) $(B)/shell.o $(B)/shell_main.o $(B)/compat.o
 	$(CC) $(CPU) -o $@ $^ -lm        # shell.c calls strtod and atof: the system math library stays for the shell
 	$(SIZE) $@
 
@@ -139,3 +140,17 @@ $(B)/lib_multi: test/lib_multi.c $(GEN)/sqlite3.h
 # The library stack's size setting, ENV:sqlite3/stack (make test-abi-volamos).
 $(B)/stack_setting: test/stack_setting.c $(GEN)/sqlite3.h
 	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-local-typedefs -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/stack_setting.c
+
+# ---- the shell, using sqlite3.library -----------------------------------------------------------------
+# SQLite's shell.c unchanged, against the client header and the link library. shell/lib_shell.h declares
+# the few functions it calls that the library does not export, and shell/lib_glue.c stubs them; libnix's
+# swapstack.o gives the shell's own code 32 KB (__stack in lib_glue.c).
+$(B)/shell_lib.o: $(SQLITE)/shell.c shell/lib_shell.h src/amiga_sqlite_config.h $(GEN)/sqlite3.h
+	$(CC) -Os $(CPU) -w -DSQLITE_UNTESTABLE -I$(GEN) -Isrc -Ishell -include amiga_sqlite_config.h -include lib_shell.h -c -o $@ $(SQLITE)/shell.c
+
+$(B)/lib_glue.o: shell/lib_glue.c shell/lib_shell.h $(GEN)/sqlite3.h
+	$(CC) -Os $(CPU) -Wall -I$(GEN) -Isrc -Ishell -c -o $@ shell/lib_glue.c
+
+$(B)/sqlite3: $(B)/shell_lib.o $(B)/lib_glue.o $(B)/compat.o $(B)/softfloat.o $(B)/libsqlite3.a
+	$(CC) $(CPU) -o $@ $(B)/shell_lib.o $(B)/lib_glue.o $(B)/compat.o $(B)/softfloat.o -Wl,-u,___stkinit -L$(B) -lsqlite3 -lm
+	$(SIZE) $@

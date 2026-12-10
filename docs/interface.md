@@ -114,3 +114,30 @@ used: libnix's list opens every library at one version, `__oslibversion`, so it 
 A program that links it needs no `OpenLibrary()` and no `SQLite3Base` of its own (one that defines its own,
 like the boundary client, does not pull the auto-open in), and can pass `sqlite3_free` by name as a destructor.
 `test/link_client.c` does that, with a 4 KB stack: under volamos (`make test-abi-volamos`) and on Kickstart 3.1.
+
+## The shell
+
+`build/amiga/sqlite3` is SQLite's own `shell.c`, unchanged, compiled against the client header and linked
+with the link library: 313 KB, against 962 KB for the static shell (`build/amiga/sqlite3-static`, which carries
+SQLite). `shell.c` calls a few functions the library does not export; `shell/lib_shell.h` (included first)
+declares them and `shell/lib_glue.c` gives them the behaviour of a build without them:
+
+- `sqlite3_test_control`: the shell is built with `SQLITE_UNTESTABLE`, which removes `.testctrl` and
+  `.imposter`; the two calls left do nothing.
+- `sqlite3_vfs_register` refuses, so the shell's own VFSes (the append VFS behind `.archive --append`, and
+  `--vfstrace`) are not available: they would stay registered for every program after the shell exits.
+- `sqlite3_config` options are refused by the library (SQLite is shared and already started), so the
+  command-line options that configure it (`-heap`, `-lookaside`, `-pagecache`, `-memtrace` and so on) have
+  no effect, and the shell says so. The shell's start-up check is answered "not started", so that it does not
+  warn every time.
+
+Memory the shell allocates through SQLite is the library's. On the paths where the shell leaves with
+`exit()` (`.exit N`, `-bail` after an error, out of memory) what it still holds is not freed until the
+library is expunged; the static shell gave its whole pool back at exit. The connections it leaves are closed
+by the library at `CloseLibrary()`, with their hooks cleared first (`src/lib_track.c`).
+
+The shell's own code runs on the caller's stack, so it asks libnix for 32 KB (`__stack`); SQLite's deep calls
+go to the library's stack as for any client. `make test-shell-volamos` runs `test/shell_test.sql` (output
+modes, number formatting, dates, JSON, window functions, `.dump`, errors) through it and through the host
+shell built with the same options, and requires the same output; `tools/test-lib-on-amigaos.sh` does the same
+on Kickstart 3.1.

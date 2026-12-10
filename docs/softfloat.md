@@ -61,7 +61,8 @@ not touch it. The obvious next step, if it is wanted, is assembly for the 68020 
 
 ## What still uses the system math library
 
-The static shell (`build/amiga/sqlite3`) calls `strtod`, `atof`, `floor` and `ceil` through libnix, so it still
-opens `mathieeedoubbas.library`, and it is linked with `-lm`. The library, the tests and the sqllogictest
-runner do not (`strings` finds no reference in them), and `tools/test-lib-on-amigaos.sh` runs with no
-math library in `LIBS:`.
+The shell's own code (SQLite's `shell.c`) calls `strtod`, `atof`, `floor` and `ceil` through libnix, so both
+shells, the one that uses the library (`build/amiga/sqlite3`) and the static one (`build/amiga/sqlite3-static`),
+open `mathieeedoubbas.library`, and are linked with `-lm`. The library, its other clients, the tests and the
+sqllogictest runner do not (`strings` finds no reference in them), and `tools/test-lib-on-amigaos.sh` runs
+them with no math library in `LIBS:`; it gives one only to the vbcc client and the shell.

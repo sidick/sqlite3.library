@@ -338,9 +338,9 @@ pointers, and the header restores the standard API on top of them.**
   about 137 KB. Details and the per-construct table are in
   `docs/stack.md`. SQL beyond a limit gets SQLite's normal error.
 
-  **Later: the stack size becomes a setting** (in the library's preferences
-  under `ENV:`), for tools that need more than 128 KB. The default stays
-  128 KB. Planned for Phase 2, alongside the stack switch itself.
+  **The stack size is a setting** (`ENV:sqlite3/stack`, done in Phase 2),
+  for programs whose callbacks need more than 128 KB. The default stays
+  128 KB, which is also the least it takes.
 
   Two things found in Phase 1 bear on this:
 
@@ -587,13 +587,47 @@ and the dead-client reaper (Phase 2); our own soft-float routines (Phase 2,
 the static programs still use `mathieeedoubbas.library`); crash tests with
 fault injection; the stack-size setting.
 
-**Phase 2 (3–4 weekends).** Library packaging: the interface generator
+**Phase 2 (3–4 weekends). In progress.** Library packaging: the interface generator
 (SFD, header with inline wrappers, stubs, append-only entry list),
 single-data library with per-opener tracking and the dead-client reaper,
 stack switching with the stack size as a setting, our own soft-float
 routines (so the library needs only exec, dos and timer); shell and stub
 relinked against it; multi-program tests; vbcc boundary tests; crash tests
 with fault injection.
+
+Done so far (design in `docs/interface.md`, `docs/locking.md`, `docs/stack.md`,
+`docs/softfloat.md`):
+
+- **Interface:** `tools/genif.py` makes the SFD (committed; `make check-interface`
+  compares), the client header with inline wrappers for 64-bit, double and
+  `...` calls, the library's entry code and the append-only vector list
+  (253 entries). sfdc makes the inlines, protos and stubs from the SFD.
+- **Library:** one data segment; a base per opener, with the connections each
+  opener makes tracked and closed at `CloseLibrary()`; the dead-client reaper
+  (a token on the opener's task, since a dead task's address is reused at once).
+  Deep entries switch to a library stack when the caller's is short; its size
+  is `ENV:sqlite3/stack`.
+- **Soft-float** written here (`src/softfloat.c`): IEEE results checked against
+  the host's hardware, on the host and on the 68k. About 2.5 times slower than
+  `mathieeedoubbas.library`, but the library needs no math library, and
+  neither do clients that leave their arithmetic to SQLite (the shell still
+  uses one, through libnix's `strtod`).
+- **Link library** `libsqlite3.a`: stubs, the wrappers as functions, and an
+  auto-open that checks the library's version.
+- **Tests on Kickstart 3.1** (Copperline, 4 KB caller stack): the boundary
+  client built with GCC and with vbcc gives the host's transcript exactly; a
+  client that dies mid-write is cleaned up; up to 12 programs write one
+  database at once while another dies mid-write, and every write arrives and
+  the file passes `integrity_check`. That test found a race in the reaper
+  (an interrupt moving a task between exec's lists made a live client look
+  dead), now fixed. sqllogictest: the 68k build passes 55 of 55 sample scripts.
+
+- **Shell** relinked: SQLite's `shell.c`, unchanged, over the library (313 KB
+  against 962 KB static); its output matches the host shell's under volamos
+  and on Kickstart 3.1.
+
+Still to do: crash tests with fault injection; the "opening" state for the
+lock table (Risks).
 
 **Phase 3 (2–3 weekends).** MicroPython module, ARexx host, the CI
 update job (proved by taking the next upstream release through it),
@@ -632,7 +666,8 @@ after release).
   to be removed in Phase 2 with an "opening" state on the table entry
   (`docs/locking.md`, Known limits).
 - **A client killed mid-transaction** leaves lock-table entries behind.
-  See the VFS section; the recovery design is a Phase 1 item.
+  Handled in Phase 2 by the dead-client reaper (`docs/locking.md`), with
+  its known limits documented there.
 - **Stack on hostile SQL.** Measured demand is small for ordinary
   statements but grows with nesting up to the compiled limits. The
   limits and the library stack size have to be set together, and a test
@@ -678,23 +713,20 @@ library); the build (one file, soft float, `-Os`); the recursion limits
 2026-12-09. Also closed: whether exclusive holds work on
 local file systems (they do), whether `SetFileSize()` works (it does), and
 whether SQLite passes a busy result from a failed open (it does).
+Closed by Phase 2: the soft-float routines are written here
+(`src/softfloat.c`, public domain like SQLite); dead-client recovery is
+designed and tested on Kickstart 3.1; vbcc's 64-bit integers and inline
+library calls work (its client's transcript matches the host's).
 
 Still open:
 
-- Where the soft-float routines come from: written here, or taken from
-  a permissively licensed source (libgcc's `fp-bit`, compiler-rt and
-  Berkeley SoftFloat are the candidates; licences to be checked against
-  a public-domain release).
 - R-Tree and FTS5: in or out of the default build.
 - Crash behaviour: what survives a power cut on each file system, and
   whether the flush packet waits on FFS V40 (Copperline fault injection).
-- Dead-client recovery in the lock table: design and test.
 - How the library detects a file system that does not enforce the
   exclusive hold.
-- vbcc (Phase 2, not Phase 0): maturity of its 64-bit integer support
-  in the installed release, and its inline library-call forms; both
-  affect only the header's convenience wrappers. SAS/C: how it returns doubles (the
-  design does not depend on it, since doubles never cross in registers).
+- SAS/C: how it returns doubles (the design does not depend on it, since
+  doubles never cross in registers).
 - Minimum OS version: 3.x is the target. `OpenFromLock()`, `SameLock()`
   and `SetFileSize()` are all 2.0 calls, so 2.04 may work; not a goal.
 - Whether the MorphOS `sqlite.library` has been updated since 3.7.16.2.

@@ -95,7 +95,24 @@ int amilib_close_v2(void *base, sqlite3 *db){ (void)base; return closeTracked(db
 
 /* Called with no library locks held. Statements the client left unfinalized are finalized first,
 ** so the connection really closes (close_v2 would leave it a zombie, still holding its locks).
-** Blob handles and backups cannot be enumerated; one left open keeps the connection a zombie. */
+** Blob handles and backups cannot be enumerated; one left open keeps the connection a zombie.
+**
+** The connection's hooks are cleared first: closing rolls back an open transaction (the rollback hook)
+** and announces itself (a trace callback), and the client is either gone, its code unloaded, or in the
+** middle of exiting, its files closed. Destructors cannot be cleared this way (functions' xDestroy,
+** bound values', virtual tables'): SQLite calls them as it closes (docs/locking.md). */
+static void clearHooks(sqlite3 *db)
+{
+  sqlite3_trace_v2(db, 0, 0, 0);
+  sqlite3_rollback_hook(db, 0, 0);
+  sqlite3_commit_hook(db, 0, 0);
+  sqlite3_update_hook(db, 0, 0);
+  sqlite3_progress_handler(db, 0, 0, 0);
+  sqlite3_busy_handler(db, 0, 0);
+  sqlite3_set_authorizer(db, 0, 0);
+  sqlite3_collation_needed(db, 0, 0);
+}
+
 void amilib_reap(OpenerState *st)
 {
   sqlite3_mutex *m = listMutex();
@@ -108,6 +125,7 @@ void amilib_reap(OpenerState *st)
     }
     sqlite3_mutex_leave(m);
     if( !t ) break;
+    clearHooks(t->db);
     while( (s = sqlite3_next_stmt(t->db, 0))!=0 ) sqlite3_finalize(s);
     sqlite3_close_v2(t->db);
     sqlite3_free(t);

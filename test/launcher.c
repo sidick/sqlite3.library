@@ -29,7 +29,8 @@ int main(int argc, char **argv){
     cmd[0] = 0;
     for( ; i < argc && strcmp(argv[i], "--then"); i++ ){
       if( cmd[0] ) strcat(cmd, " ");
-      strcat(cmd, argv[i]);
+      if( strchr(argv[i], ' ') ){ strcat(cmd, "\""); strcat(cmd, argv[i]); strcat(cmd, "\""); }   /* quoted, as given */
+      else strcat(cmd, argv[i]);
     }
     i++;                                          /* skip --then */
     if( !cmd[0] ) continue;
