@@ -30,11 +30,12 @@ built:
 
 | File system | Database consistent after the cut | Committed transactions kept |
 |---|---|---|
-| SFS 1.279 | 13 of 13 | the commit in flight at the cut was lost in 2 of 13 with `EXTRA`, 4 of 13 with `FULL` |
-| PFS3 (pfs3aio) | 13 of 13 | the commit in flight at the cut was lost in 5 of 13 with `EXTRA`, 7 of 13 with `FULL` |
+| SFS 1.279 | 13 of 13 | the commit in flight at the cut was lost in 0 to 2 of 13 with `EXTRA`, 4 to 5 of 13 with `FULL` |
+| PFS3 (pfs3aio) | 13 of 13 | the commit in flight at the cut was lost in 4 to 5 of 13 with `EXTRA`, 7 of 13 with `FULL` |
 | FFS 40 (ROM) | when the volume survives | the volume itself is damaged in most runs (below) |
 
-Never more than the one commit in flight was lost.
+Never more than the one commit in flight was lost. The ranges are over builds of the library: a
+change in its code moves where in a commit each cut lands.
 
 **SQLite has not been found at fault in any run.** Every database that could be read was consistent.
 Every loss happened where the file system told SQLite that data was on the disk when it was not.
@@ -44,7 +45,7 @@ Every loss happened where the file system told SQLite that data was on the disk 
 After a cut mid-write, FFS 40 usually leaves its own structures inconsistent. xdftool reports, for
 example, a file whose block count does not match its header. The 3.1 validator cannot repair that, and
 the volume stays "not validated": readable, but every write is refused. In 10 of 13 runs the volume
-did not validate. In 6 of those the database could not even be read (a disk I/O error from the file
+did not validate. In 4 to 6 of those the database could not even be read (a disk I/O error from the file
 system). In the 3 that did validate, one database was complete and two lacked the last commit:
 FFS 40's flush returns before the data is written (`docs/locking.md`, Sync).
 
@@ -78,16 +79,16 @@ Both are file-system bugs, to be reported upstream (see "To report" below).
   the journal is what commits a transaction. With `EXTRA`, SQLite asks for that deletion to be made
   durable, and the library sends the file system holding the journal an `ACTION_FLUSH` after deleting
   it (`os_sync_dir`). With `FULL`, the default, the last transaction can be rolled back after a power
-  cut even on a file system that flushes honestly. Here `EXTRA` lowered the losses (PFS3 7 to 5, SFS 4
-  to 2 of 13); the rest are the file systems' lying flushes.
+  cut even on a file system that flushes honestly. Here `EXTRA` lowered the losses (PFS3 from 7 to 4 or 5
+  of 13, SFS from 4 or 5 to 0 to 2); the rest are the file systems' lying flushes.
 
 For a program that must lose as little as possible: use `PRAGMA synchronous=EXTRA`, and keep the
 database on SFS or PFS3, not FFS. On Kickstart 3.1 none of the three can promise that a transaction
 reported committed survives a power cut at that moment; SFS and PFS3 do promise a consistent database.
 
 Because every file system tested may lose that one commit, the crash test cannot tell a lying flush
-from the library forgetting to flush; the counts above, `EXTRA` against `FULL`, are the evidence that
-it does not.
+from the library forgetting to flush. That the library flushes is checked on the host instead
+(`test_dir_sync` in `test/vfs_test.c`); the counts above, `EXTRA` against `FULL`, agree.
 
 ## To report upstream
 

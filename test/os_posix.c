@@ -101,8 +101,10 @@ int os_sync(OsFile *f, int full){ return fsync(f->fd) ? OS_IO : OS_OK; }
 int os_close(OsFile *f){ close(f->fd); free(f->path); free(f); return OS_OK; }
 
 int os_delete(const char *zFull){ return unlink(zFull) ? classify(errno) : OS_OK; }
+int os_test_dir_syncs;          /* tests only: how many times os_sync_dir was asked */
 int os_sync_dir(const char *zFull){
   char dir[PATH_MAX]; char *slash; int fd, rc;
+  __atomic_add_fetch(&os_test_dir_syncs, 1, __ATOMIC_RELAXED);
   if( strlen(zFull) >= sizeof(dir) ) return OS_IO;
   strcpy(dir, zFull);
   if( (slash = strrchr(dir, '/'))!=0 ) *(slash==dir ? slash+1 : slash) = 0; else strcpy(dir, ".");

@@ -97,13 +97,17 @@ static const char *waitValidated(const char *path)
 static int checker(const char *path)
 {
   FILE *log = fopen("RunProg:check.log", "w");
-  sqlite3 *db; sqlite3_stmt *st = 0; int rc; long n, rows, last;
+  sqlite3 *db; sqlite3_stmt *st = 0; int rc; long n, rows, last; BPTR l;
   const char *ic = "?", *vol;
   if( !log ) return 20;
   vol = waitValidated(path);
   fprintf(log, "volume: %s\n", vol); fflush(log);
-  if( (rc = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, 0))!=SQLITE_OK ){   /* not created if lost */
-    fprintf(log, "error: open %s (%d)\ncheck: integrity none; counter -1; rows -1; last -1\n", sqlite3_errmsg(db), rc);
+  if( !(l = Lock((STRPTR)path, SHARED_LOCK)) && IoErr()==ERROR_OBJECT_NOT_FOUND ){   /* no database */
+    fprintf(log, "check: integrity none; counter -1; rows -1; last -1\n"); fclose(log); return 0;
+  }
+  if( l ) UnLock(l);
+  if( (rc = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, 0))!=SQLITE_OK ){   /* there, but not usable */
+    fprintf(log, "error: open %s (%d)\ncheck: integrity unopenable; counter -1; rows -1; last -1\n", sqlite3_errmsg(db), rc);
     sqlite3_close(db); fclose(log); return 0;
   }
   n = scalar(db, "SELECT n FROM c");

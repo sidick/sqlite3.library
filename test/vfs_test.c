@@ -398,6 +398,24 @@ static void test_failed_write(void){
   f->pMethods->xClose(f); sqlite3_free(f);
 }
 
+/* With synchronous=EXTRA the journal's deletion, which commits a transaction, is made durable
+** (os_sync_dir); with FULL it is not. The crash test cannot see this (docs/durability.md), so it is
+** checked here. */
+extern int os_test_dir_syncs;
+static void test_dir_sync(void){
+  sqlite3 *db = openDb("dirsync.db", RW);
+  int n0;
+  CHECK(db != 0, "open");
+  if( !db ) return;
+  run(db, "create table t(a)");
+  n0 = os_test_dir_syncs;
+  run(db, "pragma synchronous=FULL; insert into t values(1)");
+  CHECK(os_test_dir_syncs == n0, "FULL: no directory sync (%d)", os_test_dir_syncs - n0);
+  run(db, "pragma synchronous=EXTRA; insert into t values(2)");
+  CHECK(os_test_dir_syncs > n0, "EXTRA: the journal's deletion synced");
+  sqlite3_close(db);
+}
+
 /* Write a database that has a hot journal, for the Amiga test to recover. A real interrupted write
 ** cannot be staged on AmigaDOS (the writer holds its journal exclusively), so it is made here:
 ** a transaction large enough to spill, with the files copied while it is still open. */
@@ -427,7 +445,7 @@ int main(int argc, char **argv){
   printf("SQLite %s, VFS 'amiga', test directory %s\n", sqlite3_libversion(), dir);
 #define RUN(t) do{ int f0 = nFail; printf("  %-18s", #t); t(); printf("%s\n", nFail == f0 ? "ok" : "FAILED"); }while(0)
   RUN(test_basic); RUN(test_two_connections); RUN(test_outsider); RUN(test_identity); RUN(test_zero_fill);
-  RUN(test_hot_journal); RUN(test_dead_client); RUN(test_readonly); RUN(test_temp_files); RUN(test_upgrade_race); RUN(test_close_all); RUN(test_failed_write); RUN(test_close_all_race); RUN(test_threads);
+  RUN(test_hot_journal); RUN(test_dead_client); RUN(test_readonly); RUN(test_temp_files); RUN(test_upgrade_race); RUN(test_close_all); RUN(test_failed_write); RUN(test_dir_sync); RUN(test_close_all_race); RUN(test_threads);
   printf("%d checks, %d failures\n", nCheck, nFail);
   { char cmd[300]; sprintf(cmd, "rm -rf %s", dir); if( !nFail ) system(cmd); else printf("kept %s\n", dir); }
   return nFail != 0;

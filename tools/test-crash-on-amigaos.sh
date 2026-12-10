@@ -9,7 +9,8 @@
 #   SYNC     PRAGMA synchronous for the writer (default EXTRA). With FULL the journal's deletion, which
 #            commits a transaction, is not flushed, so the last commit may be rolled back: allowed then.
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
-#            (default: all three; see docs/durability.md): there the commit in flight at the cut may be
+#            (default: all three; see docs/durability.md). That a commit is not lost by the library
+#            failing to flush is checked on the host instead (test_dir_sync in test/vfs_test.c).: there the commit in flight at the cut may be
 #            lost after SQLite reported it, and that is counted as the file system's, not a failure
 # A run passes if the database opens, passes integrity_check, its counter equals its rows, and every
 # transaction the writer was told was committed is there; it counts as the file system's (not a
@@ -56,8 +57,9 @@ for fs in $FS; do
     committed=$(grep '^committed' $R/write.log 2>/dev/null | tail -1 | cut -d' ' -f2)
     line=$(grep '^check:' $R/check.log 2>/dev/null)
     # -1 for the counter and rows: the tables are not there (the setup had not committed)
-    # "integrity none": no database to open, which is right only if nothing was committed. The losses
-    # allowed: one for FULL (the journal's deletion is not flushed), one for a liar's flush.
+    # "integrity none": no database file, which is right only if nothing was committed. At most one
+    # loss is allowed, the commit in flight at the cut: with FULL (the journal's deletion is not
+    # flushed) or on a liar (its flush said done). Both are that same commit, so never two.
     liar=0; case " $LIARS " in *" $fs "*) liar=1;; esac
     verdict=$(echo "$line" | awk -v c=${committed:-0} -v sync=$SYNC -v liar=$liar '{
       ic=$3; sub(";","",ic); n=$5+0; rows=$7+0; last=$9+0; c+=0;
@@ -65,9 +67,9 @@ for fs in $FS; do
       if (ic=="none") { if (c==0) print "ok (no database, and nothing was committed)"; else print "MISSING"; exit }
       if (ic!="ok") print "CORRUPT"; else if (n!=rows) print "INCONSISTENT"
       else if (rows!=last) print "GAP";
-      else if (last<c-(sync=="FULL")-liar) print "LOST " c-last;
-      else if (last<c-(sync=="FULL")) print "fs: lost the commit in flight (its flush said done)";
-      else if (last<c) print "ok (the last commit rolled back, as FULL allows)";
+      else if (last<c-1 || (last<c && sync!="FULL" && !liar)) print "LOST " c-last;
+      else if (last<c && sync=="FULL") print "ok (the last commit rolled back, as FULL allows)";
+      else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK"
     grep -q '^volume: validating' $R/check.log 2>/dev/null && verdict="fs: volume not validated"
