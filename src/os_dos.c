@@ -135,15 +135,17 @@ void os_ident_free(OsIdent *p){
 ** before V43 (Kickstart 3.1) never sets it, so it is junk, including zero; every other file system's, and
 ** FFS's from V43, is kept. The decision goes by dos.library's version, so an FFS 43 or later loaded from
 ** disk on a 3.1 ROM is still taken as FFS 40: its replies are ignored, the safe side. On dos.library 40
-** the disk type says which file system it is: DOS\0 to DOS\7 are the ROM's OFS and FFS. No answer, no
-** disk, or an unreadable or non-DOS one (FFS reports those too) says nothing yet: not believed this
-** time, asked again next time. */
+** the disk type says which file system it is: DOS\0 to DOS\7 are the ROM's OFS and FFS. A handler that
+** does not know the packet is not believed, for good. Any other failure to answer, no disk, or an
+** unreadable or non-DOS one (FFS reports those too) says nothing yet: not believed this time, asked
+** again next time. */
 static int flush_reply_kept(struct MsgPort *port){
   struct InfoData *id;
   ULONG type = 0;
   if( ((struct Library *)DOSBase)->lib_Version >= 43 ) return 1;
   if( !port || !(id = AllocVec(sizeof(*id), MEMF_PUBLIC | MEMF_CLEAR)) ) return -1;
   if( DoPkt(port, ACTION_DISK_INFO, MKBADDR(id), 0, 0, 0, 0) ) type = id->id_DiskType;
+  else if( IoErr() == ERROR_ACTION_NOT_KNOWN ){ FreeVec(id); return 0; }
   FreeVec(id);
   if( type == 0 || type == (ULONG)ID_NO_DISK_PRESENT || type == ID_UNREADABLE_DISK
       || type == ID_NOT_REALLY_DOS || type == ID_KICKSTART_DISK ) return -1;
@@ -356,22 +358,19 @@ int os_delete(const char *zFull){
 }
 
 /* AmigaDOS has no per-directory sync: ACTION_FLUSH asks the file system that holds the directory to
-** write out everything it has (FFS, PFS3 and SFS take it handler-wide, as os_sync's does). The handler is
-** the one holding a lock on the directory, so under a multi-directory assign it is the right volume's.
-** If the directory's volume has gone (or another disk is in), there is nothing to flush and the deletion stands; any other
-** failure to lock it is an I/O error, as the flush was not made. */
+** write out everything it has (FFS, PFS3 and SFS take it handler-wide, as os_sync's does). The handler
+** is the one holding a lock on the directory, so under a multi-directory assign it is the right
+** volume's. Failing to lock the directory is an I/O error whatever the reason (volume gone, disk
+** failing): the flush was not made, and SQLite reports the commit's durability as in doubt. */
 int os_sync_dir(const char *zFull){
   char *dir = dupstr(zFull);
   BPTR l;
-  int rc = OS_OK, kept = -1;
-  LONG err;
+  int rc = OS_IO, kept = -1;
   if( !dir ) return OS_IO;
   *PathPart((STRPTR)dir) = 0;
   if( (l = Lock((STRPTR)dir, SHARED_LOCK)) ){
     rc = flush_port(((struct FileLock *)BADDR(l))->fl_Task, &kept);
     UnLock(l);
-  }else if( (err = IoErr()) != ERROR_DEVICE_NOT_MOUNTED && err != ERROR_NO_DISK && err != ERROR_NOT_A_DOS_DISK ){
-    rc = OS_IO;
   }
   FreeVec(dir);
   return rc;

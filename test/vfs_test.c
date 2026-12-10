@@ -400,8 +400,8 @@ static void test_failed_write(void){
 
 /* With synchronous=EXTRA the journal's deletion, which commits a transaction, is to be made durable
 ** (os_sync_dir); with FULL it is not. The crash test cannot see whether the VFS asks for it
-** (docs/durability.md), so that is checked here. The AmigaOS os_sync_dir itself is exercised by the
-** crash test's runs, not here. */
+** (docs/durability.md), so that is checked here. The AmigaOS os_sync_dir itself runs in the crash
+** test but is not checked by it. */
 extern int os_test_dir_syncs;
 static void test_dir_sync(void){
   sqlite3 *db = openDb("dirsync.db", RW);

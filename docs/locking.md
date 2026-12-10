@@ -149,22 +149,28 @@ Not covered:
 
 ## Sync
 
-`os_sync` sends `ACTION_FLUSH` to the file system (`dos.library`'s `Flush()` only empties the
-handle's buffer). All five file systems accept it. On FFS before V43 (Kickstart 3.1) the packet
-returns before the data is written, so there it is an ordering point, not a guarantee. The reply is also
-not reliable there: FFS 3.1 never sets the result, so it comes back as junk, including zero. The result is
-therefore ignored for FFS before V43 and checked everywhere else. On dos.library 40 the file system is
-told by its disk type (`ACTION_DISK_INFO`, asked at a file's first sync): `DOS\0` to `DOS\7` is FFS;
-no disk, or an unreadable or non-DOS one, says nothing yet and is asked again at the next sync. A handler
-that does not answer is asked again too, and not believed meanwhile. Elsewhere a refusal is an I/O
-error (except "packet not known"). An FFS 43 or later loaded from disk on a 3.1 ROM is still treated
-as FFS 40, its replies ignored, which is the safe side. The question costs one packet per file (the
-journal is a new file in every transaction) and one per journal deletion under `synchronous=EXTRA`,
-against the commit's dozens of writes and flushes. PFS3 and SFS reply properly when all is well, but not always when the disk fails under them;
-see `docs/durability.md`, which also covers the journal's deletion being flushed under
+`os_sync` sends `ACTION_FLUSH` to the file system (`dos.library`'s `Flush()` only empties the handle's
+buffer). All five file systems accept it. On FFS before V43 (Kickstart 3.1) the packet returns before
+the data is written, so there it is an ordering point, not a guarantee. The reply is also not reliable
+there: FFS 3.1 never sets the result, so it comes back as junk, including zero. The result is therefore
+ignored for FFS before V43, and for every other file system a refusal is an I/O error (except "packet
+not known"). On dos.library 40 the file system is told by its disk type (`ACTION_DISK_INFO`, asked at a
+file's first sync): `DOS\0` to `DOS\7` is FFS, and a handler that does not know the packet is not
+believed either. No answer otherwise, no disk, or an unreadable or non-DOS one says nothing yet: the
+reply is not believed this time and the question is asked again at the next sync. An FFS 43 or later
+loaded from disk on a 3.1 ROM is still treated as FFS 40, its replies ignored, which is the safe side.
+The question costs one packet per file once answered (the journal is a new file in every transaction),
+one per sync while it is not, and one per journal deletion under `synchronous=EXTRA`; a commit makes
+dozens of writes and flushes. PFS3 and SFS reply properly when all is well, but not always when the disk
+fails under them; see `docs/durability.md`, which also covers the journal's deletion being flushed under
 `synchronous=EXTRA` (`os_sync_dir`).
 
 ## Known limits
+
+- **A path that names a device (`DF0:db.sqlite`) follows whatever disk is in the drive.** If the disk
+  is changed while a database is open, the journal, and the flush of its deletion, go to the new
+  disk. Name the volume (`MyDisk:db.sqlite`) for removable media: a changed disk then makes DOS ask
+  for the right one, or the operation fail.
 
 - **Opening a file holds the library-wide table mutex across the DOS calls** (`Lock`, `Examine`,
   `OpenFromLock`, and `SameLock` while looking for the file in the table). While one task opens a database
