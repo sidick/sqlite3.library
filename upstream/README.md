@@ -13,7 +13,7 @@ FFS 40's flush, which doesn't wait for the disk, is known and fixed in V43 (`doc
 It is not written up here.
 
 Reproduction: `devprobe.c` sends one kind of request straight to the device, and `run-devprobe.sh`
-runs it under Copperline with that block failing (`REQ`, `MACHINE`, `ACTION`; see the script's header).
+runs it under Copperline with that block failing (its settings are listed in the script's header).
 `flushprobe.c` goes through a file system,
 and `run-flushprobe.sh` runs it under Copperline with a disk fault injected (`TARGET=copperhf` for a
 device that reports write errors). It needs the disk image that `research/phase0/fs-matrix.sh` builds.

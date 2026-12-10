@@ -22,7 +22,11 @@
 #include <proto/exec.h>
 
 #define LBA 64                                   /* well inside a blank disk */
-#define BUFSIZE 548                              /* a block, then a SCSI command (16) and sense data (18) */
+#define CDB_LEN 10                               /* WRITE(10) */
+#define SENSE_LEN 18
+#define CDB_OFF 512                              /* after the block, in the same AllocMem buffer */
+#define SENSE_OFF (CDB_OFF + 16)                 /* longword aligned */
+#define BUFSIZE (SENSE_OFF + ((SENSE_LEN + 3) & ~3)) /* rounded up: a driver may move sense data a longword at a time */
 
 static void io(FILE *log, struct IOStdReq *r, UBYTE *buf, const char *name, UWORD cmd)
 {
@@ -43,12 +47,12 @@ static void io(FILE *log, struct IOStdReq *r, UBYTE *buf, const char *name, UWOR
 static void scsi(FILE *log, struct IOStdReq *r, UBYTE *buf)
 {
   struct SCSICmd sc;
-  UBYTE *cdb = buf + 512, *sense = buf + 528;    /* in the AllocMem buffer too, longword aligned */
+  UBYTE *cdb = buf + CDB_OFF, *sense = buf + SENSE_OFF;
   int k;
   for(k=0; k<3; k++){
     memset(buf, 0x66+k, 512);
-    memset(cdb, 0, 10);
-    memset(sense, 0, 18);
+    memset(cdb, 0, CDB_LEN);
+    memset(sense, 0, SENSE_LEN);
     cdb[0] = 0x2a;                               /* WRITE(10) */
     cdb[5] = LBA;
     cdb[8] = 1;                                  /* one block */
@@ -56,10 +60,10 @@ static void scsi(FILE *log, struct IOStdReq *r, UBYTE *buf)
     sc.scsi_Data = (UWORD *)buf;
     sc.scsi_Length = 512;
     sc.scsi_Command = cdb;
-    sc.scsi_CmdLength = 10;
+    sc.scsi_CmdLength = CDB_LEN;
     sc.scsi_Flags = SCSIF_WRITE | SCSIF_AUTOSENSE;
     sc.scsi_SenseData = sense;
-    sc.scsi_SenseLength = 18;
+    sc.scsi_SenseLength = SENSE_LEN;
     r->io_Command = HD_SCSICMD;
     r->io_Data = &sc;
     r->io_Length = sizeof sc;
@@ -105,6 +109,7 @@ int main(int argc, char **argv)
     fprintf(log, "cannot open %s 0\n", dev);
   }else{
     fprintf(log, "%s version %d.%d, %s\n", dev, r->io_Device->dd_Library.lib_Version, r->io_Device->dd_Library.lib_Revision, what);
+    rc = 0;
     if( !strcmp(what, "query") ) query(log, r, buf);
     else if( !strcmp(what, "write") ) io(log, r, buf, "CMD_WRITE", CMD_WRITE);
     else if( !strcmp(what, "write64") ) io(log, r, buf, "TD_WRITE64", TD_WRITE64);
@@ -112,7 +117,7 @@ int main(int argc, char **argv)
     else if( !strcmp(what, "scsiwrite") ) scsi(log, r, buf);
     else if( !strcmp(what, "read") ) io(log, r, buf, "CMD_READ", CMD_READ);
     else{ fprintf(log, "unknown request %s\n", what); rc = 10; }
-    if( rc!=10 ){ fprintf(log, "done\n"); rc = 0; }
+    if( rc==0 ) fprintf(log, "done\n");
     CloseDevice((struct IORequest *)r);
   }
   if( buf ) FreeMem(buf, BUFSIZE);
