@@ -57,9 +57,22 @@ ctl(){ copperline-ctl --info $R/ccp.json "$@"; }
 stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
 # a screenshot of the machine as it is, if the emulator is still running; "see ..." words for a verdict
 shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null 2>> $R/err.txt; }
+# runto T: run the machine to T emulated seconds. Stops on the way (the program's load) end a
+# run_until early, so it is asked again; NOW is where it got to, and the result is false if the
+# machine would not get there (halted, or the emulator gone). copperline-ctl prints each message as
+# one line of JSON; the reply is the one with "result".
+runto(){
+  k=0; NOW=0
+  while [ $k -lt 10 ]; do
+    NOW=$(ctl run_until "{\"seconds\":$1}" | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
+    awk -v a="${NOW:-0}" -v b=$1 'BEGIN { exit !(a + 0 >= b - 0.05) }' && return 0
+    k=$((k+1))
+  done
+  NOW=${NOW:-0}; return 1
+}
 seeing(){ [ -f $R/end.png ] && echo "$R/end.png and $R/err.txt" || echo "$R/err.txt"; }
 # the writer's setup line: SETUP its result code, LEVEL the synchronous level it had (0 OFF, 1 NORMAL,
-# 2 FULL, 3 EXTRA), however SYNC was spelt; both empty if it never got that far. BADLEVEL is set if
+# 2 FULL, 3 EXTRA); both empty if it never got that far. BADLEVEL is set if
 # the setup worked at a level this test does not model.
 setupline(){
   SETUP=; LEVEL=; BADLEVEL=
@@ -74,19 +87,13 @@ for fs in $FS; do
 
   # The control run: the library's commits must work on this file system.
   if boot control $fs; then
-    now=0; k=0                                     # stops on the way (the program's load) end a call early
-    while [ ${now%%.*} -lt 20 ] && [ $k -lt 10 ]; do
-      # copperline-ctl prints each message as one line of JSON; the reply is the one with "result"
-      now=$(ctl run_until '{"seconds":20}' | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
-      now=${now:-0}; k=$((k+1))
-    done
-    stopped=0; [ ${now%%.*} -lt 20 ] && { stopped=1; shot; }
+    stopped=0; runto 20 || { stopped=1; shot; }
     stop
     setupline
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
     nfailed=$(grep -c '^failed' $R/write.log 2>/dev/null); nfailed=${nfailed:-0}
     if [ $stopped = 1 ]; then
-      verdict="CONTROL RUN STOPPED at $now seconds (the guest halted, perhaps crashed by the library, or the emulator failed; see $(seeing))"
+      verdict="CONTROL RUN STOPPED at $NOW seconds (the guest halted, perhaps crashed by the library, or the emulator failed; see $(seeing))"
     elif [ "$SETUP" != 0 ]; then verdict="CONTROL FAILED: setup ${SETUP:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
     elif [ -n "$BADLEVEL" ]; then verdict="CONTROL FAILED: $BADLEVEL"
     elif [ "$nfailed" -gt 0 ]; then verdict="CONTROL FAILED: $nfailed commits failed ($(grep -m1 '^failed' $R/write.log))"
@@ -103,16 +110,17 @@ for fs in $FS; do
     boot $n $fs || { echo "$SYNC $fs cut after $n writes: copperline did not start (see $R/err.txt)"; count fail; continue; }
     ctl disk.fault.set "{\"target\":$IDE,\"seed\":$n,\"id\":\"crash\",\"policy\":{\"on_clear\":\"drop\",\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$n},\"action\":\"cut\"}]}}" > /dev/null
     # run until the cut has happened
-    t=0; cut=no
+    t=0; cut=no; halted=
     while [ $t -lt 900 ]; do
-      t=$((t+5)); ctl run_until "{\"seconds\":$t}" > /dev/null
+      t=$((t+5)); runto $t || { halted=$NOW; break; }
       ctl disk.fault.stats "{\"target\":$IDE}" | grep -q '"cut": *true' && { cut=yes; break; }
     done
-    t=$((t+3)); ctl run_until "{\"seconds\":$t}" > /dev/null     # a little longer, then the power comes back
+    [ -n "$halted" ] && shot
+    t=$((t+3)); runto $t > /dev/null                # a little longer, then the power comes back
     ctl disk.fault.stats "{\"target\":$IDE}" > $R/stats.json 2>&1
     ctl disk.fault.clear "{\"target\":$IDE}" > /dev/null
     ctl machine.reset '{"kind":"cold"}' > /dev/null
-    while [ $t -lt 1800 ] && ! grep -q '^check:' $R/check.log 2>/dev/null; do t=$((t+5)); ctl run_until "{\"seconds\":$t}" > /dev/null; done
+    while [ $t -lt 1800 ] && ! grep -q '^check:' $R/check.log 2>/dev/null; do t=$((t+5)); runto $t || break; done
     grep -q '^check:' $R/check.log 2>/dev/null || shot
     stop
     committed=$(grep '^committed' $R/write.log 2>/dev/null | tail -1 | cut -d' ' -f2)
@@ -132,7 +140,8 @@ for fs in $FS; do
       else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK (see $(seeing))"
-    if [ $cut = no ]; then
+    if [ -n "$halted" ]; then verdict="MACHINE STOPPED at $halted seconds, before the cut (see $(seeing)); $verdict"
+    elif [ $cut = no ]; then
       if [ -z "$SETUP" ]; then verdict="NO CUT (the writer never set up: $(head -1 $R/write.log 2>/dev/null || echo no log)); $verdict"
       elif [ "$SETUP" != 0 ]; then verdict="NO CUT (the writer's setup failed: $(head -1 $R/write.log)); $verdict"
       elif grep -q 'giving up' $R/write.log 2>/dev/null; then verdict="NO CUT (the writer gave up first); $verdict"
@@ -140,7 +149,8 @@ for fs in $FS; do
     fi
     err=$(grep '^error:' $R/check.log 2>/dev/null); [ -n "$err" ] && verdict="$verdict; $err"
     if grep -q '^volume: validating' $R/check.log 2>/dev/null; then
-      if [ $cut = yes ]; then verdict="fs: volume not validated (underneath: $verdict)"
+      # only a checker that finished can blame the volume
+      if [ $cut = yes ] && [ -n "$line" ]; then verdict="fs: volume not validated (underneath: $verdict)"
       else verdict="$verdict; volume not validated"; fi
     fi
     [ -n "$BADLEVEL" ] && verdict="$BADLEVEL; $verdict"   # last, so nothing relabels it; SYNC is checked above
