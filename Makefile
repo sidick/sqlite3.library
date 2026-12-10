@@ -208,13 +208,19 @@ check-defined: build/amiga/sqlite3.o
 # stack, and compared with the host reference. (tools/test-lib-on-amigaos.sh does the same on Kickstart 3.1.)
 test-abi-volamos: gen-sfdc $(B)/abi_ref
 	$(B)/abi_ref > $(B)/abi_ref.out
-	$(MAKE) -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/abi_client_vbcc build/amiga/link_client
+	$(MAKE) -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/abi_client_vbcc build/amiga/link_client build/amiga/stack_setting
 	@mkdir -p build/vlib && cp build/amiga/sqlite3.library build/vlib/
 	@(cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib amiga/link_client) > $(B)/link_client.out 2>&1 \
 	  && grep -qx 'step 101: text-42 81985529216486895 5' $(B)/link_client.out \
 	  && echo 'abi: link_client (libsqlite3.a: auto-open, bare sqlite3_free as a destructor) as expected' \
 	  || { echo 'abi: link_client failed or gave the wrong answer:'; cat $(B)/link_client.out; exit 1; }
 	@for c in abi_client abi_client_vbcc; do \
-	  (cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib amiga/$$c) > $(B)/$$c.out 2>&1 || { echo "abi: $$c exited with $$?"; exit 1; }; \
-	  diff $(B)/abi_ref.out $(B)/$$c.out > /dev/null && echo "abi: $$c (68k, volamos, 4 KB stack) identical to the host reference" \
-	    || { echo "abi: $$c differs from the host reference"; diff $(B)/abi_ref.out $(B)/$$c.out | head; exit 1; }; done
+	  (cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib amiga/$$c) > $(B)/$$c.out 2>&1; rc=$$?; \
+	  diff $(B)/abi_ref.out $(B)/$$c.out > /dev/null && [ $$rc -eq 0 ] && echo "abi: $$c (68k, volamos, 4 KB stack) identical to the host reference" \
+	    || { echo "abi: $$c differs from the host reference or failed (exit $$rc)"; diff $(B)/abi_ref.out $(B)/$$c.out | head; exit 1; }; done
+	@# ENV:sqlite3/stack: callbacks run on the library's stack, whose size it sets (less than the default is not taken)
+	@rm -rf build/venv && mkdir -p build/venv/sqlite3
+	@for t in ":100:128" "512K:480:512" "1048576:1000:1024" "64K:100:128" "junk:100:128"; do \
+	  v=$${t%%:*}; r=$${t#*:}; rm -f build/venv/sqlite3/stack; [ -z "$$v" ] || printf '%s' "$$v" > build/venv/sqlite3/stack; \
+	  out=$$(cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib -V ENV:venv amiga/stack_setting $${r%%:*} $${r#*:}) \
+	    && echo "abi: stack setting '$$v': $$out" || { echo "abi: stack setting '$$v': $$out"; exit 1; }; done

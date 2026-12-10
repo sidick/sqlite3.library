@@ -123,19 +123,21 @@ static int startup(void)
 {
   struct StartArg a;
   if( gStarted ) return 1;
+  if( !DOSBase && !(DOSBase = (struct DosLibrary *)OpenLibrary("dos.library", 37)) ) return 0;
+  amilib_stack_setting();                    /* before the first switch: it sets the stacks' size */
   amilib_run(startupThunk, &a);              /* SQLite's own start-up may be deeper than a 4 KB stack */
   return a.rc;
 }
 static int startupBody(void)
 {
-  DOSBase = (struct DosLibrary *)OpenLibrary("dos.library", 37);
-  if( DOSBase && os_config()==SQLITE_OK && sqlite3_initialize()==SQLITE_OK ){
+  if( os_config()==SQLITE_OK && sqlite3_initialize()==SQLITE_OK ){
     amivfs_set_reaper(reapHook);
     gStarted = 1;
     return 1;
   }
-  if( DOSBase ){ CloseLibrary((struct Library *)DOSBase); DOSBase = 0; }
-  return 0;               /* not latched: the next Open tries again */
+  CloseLibrary((struct Library *)DOSBase);
+  DOSBase = 0;
+  return 0;               /* not latched: the next Open tries again (and reads the setting again) */
 }
 
 static void freeBase(struct Library *b)

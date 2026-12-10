@@ -40,6 +40,7 @@ int amilib_shutdown(void *base);
 int amilib_switch(void);
 void amilib_run(void (*fn)(void *), void *arg);
 void amilib_stack_init(void);
+void amilib_stack_setting(void);         /* ENV:sqlite3/stack, read at start-up */
 void amilib_stack_free_all(void);       /* when the library is expunged */
 
 /* Opener tracking (src/lib_track.c). "base" is the library base the caller used: on the

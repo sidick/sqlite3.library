@@ -7,6 +7,7 @@
 #include <string.h>
 #include <proto/exec.h>
 #include "sqlite3.h"
+#include "version.h"
 
 struct Library *SQLite3Base;
 
@@ -14,7 +15,7 @@ int main(int argc, char **argv)
 {
   sqlite3 *db; sqlite3_stmt *st; int rc, n;
   if( argc < 3 ) return 10;
-  if( !(SQLite3Base = OpenLibrary("sqlite3.library", 1)) ){ printf("cannot open sqlite3.library\n"); return 20; }
+  if( !(SQLite3Base = OpenLibrary("sqlite3.library", LIB_VERSION)) ){ printf("cannot open sqlite3.library\n"); return 20; }
   rc = sqlite3_open(argv[2], &db);
   if( rc ){ printf("open: %d\n", rc); return 20; }
   if( !strcmp(argv[1], "write") ){

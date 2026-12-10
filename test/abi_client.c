@@ -197,8 +197,9 @@ static void test_serialize(sqlite3 *db)
 
 #if defined(__mc68000__) || defined(__VBCC__)      /* gcc or vbcc for the 68k */
 #include <proto/exec.h>
+#include "version.h"
 struct Library *SQLite3Base;
-#define OPEN_LIB() ((SQLite3Base = OpenLibrary("sqlite3.library", 1)) != 0)
+#define OPEN_LIB() ((SQLite3Base = OpenLibrary("sqlite3.library", LIB_VERSION)) != 0)
 #define CLOSE_LIB() CloseLibrary(SQLite3Base)
 #else
 #define OPEN_LIB() 1

@@ -9,9 +9,11 @@ instead of failing cleanly. (Seen in the first test on real AmigaOS: the same bi
 volamos with a 256 KB stack hung on a real machine with the default one.)
 
 So the library does not rely on the caller's stack. Entry points that can go deep check how much the caller
-has left and, if it is under about 8 KB, run the call on a 128 KB stack the library provides, using exec's
-`StackSwap()` (the technique AmiSSL uses). The switch is written in assembly: GCC 16 has been seen to
-optimise away the stores that C versions of it depend on. Status: designed, built in Phase 2.
+has left and, if it is under the library stack's size plus 16 KB, run the call on a stack the library
+provides (128 KB unless set otherwise, below), using exec's `StackSwap()` (the technique AmiSSL uses). The
+switch is written in assembly: GCC 16 has been seen to optimise away the stores that C versions of it
+depend on (`src/lib_stack.c`). Callbacks a program gives SQLite (SQL functions, collations, virtual tables,
+hooks) run on the same stack, and a library call made from one carries on there.
 
 ## How much is needed (measured)
 
@@ -31,8 +33,18 @@ depth 200, compound select 50, JSON depth 50):
 
 The worst single construct is 71 KB, so 128 KB leaves about 1.8 times that. The levels of two constructs do
 add up (a view nested 199 deep whose body nests functions 199 deep would need about 137 KB), so a contrived
-statement can still exceed the stack. No real SQL does. For tools that need more, the stack size will be
-a setting in the library's preferences (planned, Phase 2), not a constant.
+statement can still exceed the stack. No real SQL does.
+
+## The setting
+
+`ENV:sqlite3/stack` sets the size of the library's stacks: a number of bytes, or with `K` or `M` after it
+(`SetEnv SAVE sqlite3/stack 512K`). It is for programs whose own callbacks need more than the 128 KB
+SQLite leaves them. Less than 128 KB is not taken (that is what SQLite itself needs at its compiled
+limits), more than 4 MB is not taken, and a value that is not a size is ignored. It is read once, when the
+library starts (its first `OpenLibrary()`), so a change takes effect when the library is next loaded
+(after `Avail FLUSH`, or a reboot). A missing `ENV:` counts as no setting, without a requester.
+`test/stack_setting.c` measures the stack free in a callback, under volamos (`make test-abi-volamos`,
+several values) and on Kickstart 3.1 (`tools/test-lib-on-amigaos.sh`).
 
 ## Why expression depth is 200
 

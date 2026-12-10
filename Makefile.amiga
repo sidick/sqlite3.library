@@ -93,7 +93,7 @@ $(B)/abi_client: test/abi_client.c $(B)/softfloat.o $(GEN)/sqlite3.h
 	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c $(B)/softfloat.o
 
 $(B)/lib_dead: test/lib_dead.c $(GEN)/sqlite3.h
-	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_dead.c
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-local-typedefs -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_dead.c
 
 # The shipped soft-float object on the 68k, against vectors the host's hardware made (make test-softfloat-68k in Makefile).
 $(B)/softfloat_68k: test/softfloat_68k.c $(B)/softfloat.o
@@ -134,4 +134,8 @@ $(B)/link_client: test/link_client.c $(B)/libsqlite3.a $(B)/softfloat.o
 	$(CC) -Os $(CPU) -Wall -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/link_client.c $(B)/softfloat.o -L$(B) -lsqlite3
 
 $(B)/lib_multi: test/lib_multi.c $(GEN)/sqlite3.h
-	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_multi.c
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-local-typedefs -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_multi.c
+
+# The library stack's size setting, ENV:sqlite3/stack (make test-abi-volamos).
+$(B)/stack_setting: test/stack_setting.c $(GEN)/sqlite3.h
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-local-typedefs -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/stack_setting.c

@@ -20,6 +20,7 @@ int amilib_switch(void){ static int v = -1; if( v<0 ) v = getenv("AMILIB_FORCE_S
 void amilib_run(void (*fn)(void *), void *arg){ fn(arg); }
 void amilib_stack_free_all(void){}
 void amilib_stack_init(void){}
+void amilib_stack_setting(void){}
 #else
 
 #include <exec/types.h>
@@ -27,7 +28,10 @@ void amilib_stack_init(void){}
 #include <exec/tasks.h>
 #include <exec/execbase.h>
 #include <exec/semaphores.h>
+#include <dos/dosextens.h>
+#include <dos/var.h>
 #include <proto/exec.h>
+#include <proto/dos.h>
 
 extern struct ExecBase *SysBase;
 
@@ -35,7 +39,9 @@ extern struct ExecBase *SysBase;
 
 /* How much stack a caller must have free for the library not to switch: the library's own stack size
 ** and a margin, so a caller that could hold the worst case stays where it is. */
-ULONG amilib_stack_size = 128UL * 1024;
+#define DEFAULT_SIZE (128UL * 1024)        /* what SQLite needs at the compiled depth limits, with room */
+#define MAX_SIZE     (4096UL * 1024)
+ULONG amilib_stack_size = DEFAULT_SIZE;
 #define MARGIN       (16UL * 1024)
 #define NESTED_MIN   (16UL * 1024)         /* on a library stack already: switch again only below this */
 
@@ -50,6 +56,32 @@ static struct SignalSemaphore gStackLock;
 
 /* Called once, from the library's init, before anyone can be inside it. */
 void amilib_stack_init(void){ InitSemaphore(&gStackLock); }
+
+/* The setting ENV:sqlite3/stack: the size of the library's stacks, in bytes or with K or M after the
+** number. Callbacks a program gives SQLite (functions, collations, virtual tables) run on that stack,
+** so a program whose callbacks need a lot can ask for more. Less than the default is not taken: the
+** default is what SQLite itself needs at its compiled limits. Read once, at start-up, before any
+** switch; a change takes effect when the library is next loaded. Needs DOSBase. */
+void amilib_stack_setting(void)
+{
+  char buf[16], *p = buf;
+  ULONG n = 0;
+  struct Process *pr = (struct Process *)FindTask(0);
+  APTR win = pr->pr_WindowPtr;
+  LONG len;
+  pr->pr_WindowPtr = (APTR)-1;                /* no ENV: assigned is "no setting", not a requester */
+  len = GetVar((CONST_STRPTR)"sqlite3/stack", (STRPTR)buf, sizeof(buf), GVF_GLOBAL_ONLY);
+  pr->pr_WindowPtr = win;
+  if( len <= 0 ) return;
+  while( *p==' ' ) p++;
+  if( *p<'0' || *p>'9' ) return;
+  while( *p>='0' && *p<='9' && n <= MAX_SIZE ) n = n*10 + (ULONG)(*p++ - '0');
+  if( *p=='k' || *p=='K' ){ if( n > MAX_SIZE/1024 ) return; n *= 1024; p++; }
+  else if( *p=='m' || *p=='M' ){ if( n > MAX_SIZE/(1024*1024) ) return; n *= 1024*1024; p++; }
+  while( *p==' ' || *p=='\n' ) p++;
+  if( *p || n > MAX_SIZE ) return;            /* not a size we understand: keep the default */
+  if( n > DEFAULT_SIZE ) amilib_stack_size = (n + 15) & ~15UL;
+}
 
 static ULONG freeStack(void)
 {

@@ -17,6 +17,7 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include "sqlite3.h"
+#include "version.h"
 
 struct Library *SQLite3Base;
 
@@ -29,7 +30,7 @@ static int worker(const char *path, int id, int k)
   sqlite3 *db; int i, rc, busy = 0; FILE *f; char name[40];
   sprintf(name, "RAM:w%d.log", id);
   f = fopen(name, "w");
-  if( !(SQLite3Base = OpenLibrary("sqlite3.library", 1)) ) return 20;
+  if( !(SQLite3Base = OpenLibrary("sqlite3.library", LIB_VERSION)) ) return 20;
   if( sqlite3_open(path, &db)!=SQLITE_OK ){ CloseLibrary(SQLite3Base); return 21; }
   sqlite3_busy_timeout(db, 60000);
   for(i=0; i<k; i++){
@@ -51,15 +52,19 @@ static int worker(const char *path, int id, int k)
   return (rc==SQLITE_OK && busy<=20) ? 0 : 5;
 }
 
-/* begins a write, then dies: no commit, no close, no CloseLibrary */
+/* Begins a write, then dies: no commit, no close, no CloseLibrary. It says in CRASH_FILE how that went,
+** so the parent knows the write really was open when it died. */
+#define CRASH_FILE "RAM:lib_multi.crash"
 static int crasher(const char *path)
 {
-  sqlite3 *db;
-  if( !(SQLite3Base = OpenLibrary("sqlite3.library", 1)) ) return 20;
-  if( sqlite3_open(path, &db)!=SQLITE_OK ) return 21;
-  sqlite3_busy_timeout(db, 60000);
-  sqlite3_exec(db, "BEGIN IMMEDIATE; INSERT INTO log VALUES(99, 99); UPDATE c SET n = n + 1000", 0, 0, 0);
-  sqlite3_exec(db, "INSERT INTO done VALUES(99, 0)", 0, 0, 0);   /* this one is part of the transaction too */
+  sqlite3 *db; int rc = -1, rc2 = -1, open = 0; FILE *f;
+  if( (SQLite3Base = OpenLibrary("sqlite3.library", LIB_VERSION)) && sqlite3_open(path, &db)==SQLITE_OK ){
+    sqlite3_busy_timeout(db, 60000);
+    rc = sqlite3_exec(db, "BEGIN IMMEDIATE; INSERT INTO log VALUES(99, 99); UPDATE c SET n = n + 1000", 0, 0, 0);
+    rc2 = sqlite3_exec(db, "INSERT INTO done VALUES(99, 0)", 0, 0, 0);   /* this one is part of the transaction too */
+    open = !sqlite3_get_autocommit(db);
+  }
+  if( (f = fopen(CRASH_FILE, "w")) ){ fprintf(f, "%d %d %d\n", rc, rc2, open); fclose(f); }
   return 0;
 }
 
@@ -73,13 +78,23 @@ static long scalar(sqlite3 *db, const char *sql)
   return v;
 }
 
-static void spawn(const char *self, const char *args)
+/* The parent runs on a 4 KB stack too: its buffers are static. */
+static char cmd[512];
+
+static int spawn(const char *self, const char *args)
 {
-  char cmd[300];
   BPTR nil = Open((STRPTR)"NIL:", MODE_NEWFILE), nil2 = Open((STRPTR)"NIL:", MODE_OLDFILE);
-  sprintf(cmd, "%s %s", self, args);
-  SystemTags((STRPTR)cmd, SYS_Asynch, TRUE, SYS_Input, (ULONG)nil2, SYS_Output, (ULONG)nil, TAG_DONE);
+  if( (size_t)snprintf(cmd, sizeof cmd, "%s %s", self, args) >= sizeof cmd || !nil || !nil2
+   || SystemTags((STRPTR)cmd, SYS_Asynch, TRUE, SYS_Input, (ULONG)nil2, SYS_Output, (ULONG)nil, TAG_DONE)==-1 ){
+    if( nil ) Close(nil);
+    if( nil2 ) Close(nil2);
+    printf("cannot start: %s %s\n", self, args);
+    return 0;
+  }
+  return 1;                                     /* the handles are the new process's now */
 }
+
+static char args[400];
 
 int main(int argc, char **argv)
 {
@@ -88,13 +103,27 @@ int main(int argc, char **argv)
   if( argc >= 3 && !strcmp(argv[1], "crash") ) return crasher(argv[2]);
   if( argc < 5 || strcmp(argv[1], "run") ) return 10;
   n = atoi(argv[3]); k = atoi(argv[4]); crash = argc > 5;
-  if( !(SQLite3Base = OpenLibrary("sqlite3.library", 1)) ){ printf("cannot open sqlite3.library\n"); return 20; }
+  if( !(SQLite3Base = OpenLibrary("sqlite3.library", LIB_VERSION)) ){ printf("cannot open sqlite3.library\n"); return 20; }
   DeleteFile((STRPTR)argv[2]);
-  if( sqlite3_open(argv[2], &db)!=SQLITE_OK ) return 21;
+  DeleteFile((STRPTR)CRASH_FILE);
+  if( (i = sqlite3_open(argv[2], &db))!=SQLITE_OK ){ printf("cannot open %s: %d\n", argv[2], i); return 21; }
   sqlite3_busy_timeout(db, 60000);
-  sqlite3_exec(db, "CREATE TABLE c(n); INSERT INTO c VALUES(0); CREATE TABLE log(w, i); CREATE TABLE done(w, busy)", 0, 0, 0);
-  if( crash ){ char a[300]; sprintf(a, "crash %s", argv[2]); spawn(argv[0], a); Delay(100); }   /* it goes first and dies holding the write lock */
-  for(i=0; i<n; i++){ char a[300]; sprintf(a, "worker %s %d %d x", argv[2], i, k); spawn(argv[0], a); }
+  if( sqlite3_exec(db, "CREATE TABLE c(n); INSERT INTO c VALUES(0); CREATE TABLE log(w, i); CREATE TABLE done(w, busy)", 0, 0, 0) ){
+    printf("setup failed: %s\n", sqlite3_errmsg(db)); return 21;
+  }
+  if( crash ){                                  /* it goes first and dies holding the write lock */
+    FILE *f; int rc = -1, rc2 = -1, open = 0;
+    snprintf(args, sizeof args, "crash %s", argv[2]);
+    if( !spawn(argv[0], args) ) return 22;
+    for(waited=0; waited<WAIT_S*2 && !(f = fopen(CRASH_FILE, "r")); waited++) Delay(25);
+    if( waited<WAIT_S*2 ){ if( fscanf(f, "%d %d %d", &rc, &rc2, &open)!=3 ) rc = -1; fclose(f); }
+    printf("crashed process: begin %d, insert %d, transaction open %d (want 0 0 1)\n", rc, rc2, open);
+    if( rc || rc2 || !open ) ok = 0;
+  }
+  for(i=0; i<n; i++){
+    snprintf(args, sizeof args, "worker %s %d %d x", argv[2], i, k);
+    if( !spawn(argv[0], args) ){ ok = 0; break; }
+  }
   for(waited=0; waited<WAIT_S*2 && scalar(db, "SELECT count(*) FROM done WHERE w<99") < n; waited++) Delay(25);
   printf("waited %d.%d s\n", waited/2, waited%2*5);
   for(i=0; i<n; i++){
