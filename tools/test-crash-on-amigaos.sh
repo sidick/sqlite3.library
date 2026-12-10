@@ -19,7 +19,8 @@
 #   FS       partitions to test (default: FFS0 PFS0 SFS0)
 #   CUTS     the cut points, in disk writes after boot (default: a spread of 13, up to about 80
 #            transactions; empty for the control runs alone)
-#   LIMIT    seconds of the host's time each run may take (default 3600; one takes seconds to
+#   LIMIT    seconds of the host's time each half of a run (writer, checker) may take, to within
+#            30 seconds (default 3600; one takes seconds to
 #            minutes here); a run out of time fails, so raise it on a slow host
 #   SYNC     PRAGMA synchronous for the writer: EXTRA (the default) or FULL, as a name in any case
 #            or as 3 or 2; anything else is refused before the build (OFF and NORMAL allow losses
@@ -32,8 +33,8 @@
 # validator cannot repair after the cut (the verdict underneath is shown with it), when the checker
 # finished (it turns off requesters, so a volume it cannot write to fails rather than blocks). A
 # run that does not finish fails: the guest halted (its clock no longer moves), the emulator exited,
-# or the run used up LIMIT. If the writer's
-# run ends that way after the cut, the machine is still reset and checked, for the database's result.
+# or the run used up LIMIT (the emulator is then stopped). If the writer's guest halts after the
+# cut, the machine is still reset and checked, for the database's result.
 # The cut runs cannot see a flush that was sent but lost; that SQLite asks for it is checked on the host
 # (test_dir_sync in test/vfs_test.c); the control run catches a journal flush that cannot be sent or
 # is refused, not one that is skipped.
@@ -42,6 +43,7 @@
 : ${LIMIT:=3600}
 : ${CUTS=40 97 151 230 333 418 560 702 876 1033 1500 2222 3001}
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
+case $LIMIT in ''|*[!0-9]*) echo "LIMIT=$LIMIT: a number of seconds"; exit 1;; esac
 case $(echo "$SYNC" | tr a-z A-Z) in FULL|2) SYNC=FULL;; EXTRA|3) SYNC=EXTRA;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
 make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/crash_test build/amiga/launcher > /dev/null || exit 1
 IDE='{"kind":"ide","unit":0}'
@@ -60,8 +62,13 @@ boot(){
   [ -s $R/ccp.json ] && return 0
   kill $pid 2>/dev/null; wait $pid 2>/dev/null; return 1
 }
-ctl(){ copperline-ctl --info $R/ccp.json "$@"; }
-stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
+# ctl: a call to the emulator, cut off at the run's DEADLINE (with 30 seconds' grace, for the
+# calls that clean up after it)
+ctl(){
+  left=$(( DEADLINE - $(date +%s) )); [ $left -lt 30 ] && left=30
+  perl -e 'alarm shift; exec @ARGV' $left copperline-ctl --info $R/ccp.json "$@"
+}
+stop(){ ctl shutdown > /dev/null 2>&1 || kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; }
 # shot [NAME]: a screenshot (NAME.png, default end.png) of the machine, if the emulator is running
 shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/${1:-end}.png\"}" > /dev/null 2>> $R/err.txt; }
 # runto T: run the machine to T emulated seconds. Stops on the way (the program's load) end a
@@ -74,8 +81,12 @@ runto(){
   k=0; now=
   while [ $k -lt 10 ]; do
     left=$(( DEADLINE - $(date +%s) ))
-    [ $left -le 0 ] && { STOPPED="out of time ($LIMIT seconds of the host's) short of $1 seconds, at ${now:-?} (a slow host, or a hang)"; return 1; }
-    r=$(perl -e 'alarm shift; exec @ARGV' $left copperline-ctl --info $R/ccp.json run_until "{\"seconds\":$1}" 2>> $R/err.txt |
+    if [ $left -le 0 ]; then                   # a run that hangs cannot be trusted further
+      shot; kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null
+      STOPPED="out of time ($LIMIT seconds of the host's) short of $1 seconds, at ${now:-?} (a slow host, or a hang)"
+      return 1
+    fi
+    r=$(ctl run_until "{\"seconds\":$1}" 2>> $R/err.txt |
         grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
     if [ -n "$r" ]; then
       case $(awk -v a="$r" -v p="$now" -v b=$1 'BEGIN { print (a+0 >= b-0.05) ? "there" : (p == "" || a+0 > p+0) ? "on" : "still" }') in
@@ -147,6 +158,7 @@ for fs in $FS; do
     if [ -z "$halted" ]; then                            # the power comes back, and the checker runs
       ctl disk.fault.clear "{\"target\":$IDE}" > /dev/null
       ctl machine.reset '{"kind":"cold"}' > /dev/null
+      DEADLINE=$(( $(date +%s) + LIMIT ))                # the checker's own time
       while [ $t -lt 1800 ] && ! grep -q '^check:' $R/check.log 2>/dev/null; do
         t=$((t+5)); runto $t || { chalted=$STOPPED; break; }
       done
