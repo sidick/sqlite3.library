@@ -29,9 +29,10 @@ The numbers are the `io_Error` the device returned. 0 means the failed request w
   failed `CMD_READ` is reported (`io_Error` 3, after the driver retried it 10 times).
 - **3.0** (`scsi.device` 37.64, A1200) gave the same for `CMD_WRITE`, `HD_SCSICMD` and `CMD_READ` in an
   earlier run that sent them all in one boot, so that its counts do not show each request arriving.
-- **No retries.** Each failed write reached the drive once: three requests, three failed writes, with
-  40.12 and 47.4 (37.64 was not run one request per boot). (An earlier draft read a retry into 3.2's counts; that run had sent four kinds of
-  write in one boot.)
+- **Writes are not retried.** Each failed write reached the drive once: three requests, three failed
+  writes, for every write in the table (40.12 and 47.4; 37.64 was not run one request per boot). Reads
+  are: a failed `CMD_READ` is tried 10 times. (An earlier draft read a write retry into 3.2's counts;
+  that run had sent four kinds of write in one boot.)
 - **3.2's driver supports TD64 and NSD** (`NSCMD_DEVICEQUERY` lists commands 0x18 to 0x1C and 0xC000 to
   0xC003), and a failed write through them is reported done as well.
 

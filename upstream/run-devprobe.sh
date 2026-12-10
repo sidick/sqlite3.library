@@ -51,8 +51,8 @@ T="{\"kind\":\"$target\",\"unit\":0}"
 ctl disk.fault.set "{\"target\":$T,\"id\":\"p\",\"policy\":{\"rules\":[{\"op\":\"$OP\",\"lba\":{\"from\":64,\"to\":64},$act}]}}" \
   | grep -q '"result"' || { echo "could not inject the fault"; stop; exit 1; }
 # step a second at a time until the probe has finished (one long run_until can stop early)
-t=0; while [ $t -lt 40 ]; do t=$((t+1)); ctl run_until "{\"seconds\":$t}" > /dev/null; grep -q '^done' "$OUT/probe.log" 2>/dev/null && break; done
+t=0; while [ $t -lt 40 ]; do t=$((t+1)); ctl run_until "{\"seconds\":$t}" > /dev/null; grep -q '^\(done\|cannot open\|out of memory\|unknown request\)' "$OUT/probe.log" 2>/dev/null && break; done
 echo "== $MACHINE, $(basename "$ROM"), $REQ, $OP fails ($how); the drive's counts: $(ctl disk.fault.stats "{\"target\":$T}" | tr -d '\n ' | grep -o '"\(cut\|reads\|writes\|errored\)":[a-z0-9]*' | tr '\n' ' ')"
 stop
-grep -q '^done' "$OUT/probe.log" 2>/dev/null || { echo "the probe did not finish (see $OUT)"; exit 1; }
+grep -q '^done' "$OUT/probe.log" 2>/dev/null || { echo "the probe did not finish (see $OUT)"; cat "$OUT/probe.log" 2>/dev/null; exit 1; }
 cat "$OUT/probe.log"

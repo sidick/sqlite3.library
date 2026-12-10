@@ -25,7 +25,7 @@
 #define CDB_LEN 10                               /* WRITE(10) */
 #define SENSE_LEN 18
 #define CDB_OFF 512                              /* after the block, in the same AllocMem buffer */
-#define SENSE_OFF (CDB_OFF + 16)                 /* longword aligned */
+#define SENSE_OFF (CDB_OFF + ((CDB_LEN + 3) & ~3)) /* longword aligned */
 #define BUFSIZE (SENSE_OFF + ((SENSE_LEN + 3) & ~3)) /* rounded up: a driver may move sense data a longword at a time */
 
 static void io(FILE *log, struct IOStdReq *r, UBYTE *buf, const char *name, UWORD cmd)
@@ -68,8 +68,10 @@ static void scsi(FILE *log, struct IOStdReq *r, UBYTE *buf)
     r->io_Data = &sc;
     r->io_Length = sizeof sc;
     DoIO((struct IORequest *)r);
-    fprintf(log, "%-18s try %d: io_Error %d scsi_Status %d sense key %d (%u bytes) scsi_Actual %lu\n", "HD_SCSICMD write", k,
-            (int)r->io_Error, (int)sc.scsi_Status, sense[2] & 15, (unsigned)sc.scsi_SenseActual, (unsigned long)sc.scsi_Actual);
+    fprintf(log, "%-18s try %d: io_Error %d scsi_Status %d ", "HD_SCSICMD write", k, (int)r->io_Error, (int)sc.scsi_Status);
+    if( sc.scsi_SenseActual>=3 ) fprintf(log, "sense key %d (%u bytes)", sense[2] & 15, (unsigned)sc.scsi_SenseActual);
+    else fprintf(log, "no sense data");
+    fprintf(log, " scsi_Actual %lu\n", (unsigned long)sc.scsi_Actual);
     fflush(log);
   }
 }
