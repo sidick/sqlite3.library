@@ -84,9 +84,12 @@ consistent; only that last transaction was lost.
 
 - Check the latest pfs3aio (github.com/tonioni/pfs3aio) for a later fix. Read how `ACTION_FLUSH`
   (`UpdateDisk` and the cache write-back) handles an error from the device.
-- The error in the requester is 4294967293, which is -3. Find out what the 3.1 ROM's `scsi.device`
-  reported for the IDE abort. Retry with `media` (`ERR_UNC`) and on a SCSI target, in case PFS3
-  treats some error codes as transient.
-- Settle whether showing the requester despite the caller's `pr_WindowPtr = -1` is a bug, or the
-  handler's own choice under the DOS conventions. File it separately if it is a bug.
+- The error in the requester is 4294967293, which is -3, exec's `IOERR_NOCMD` ("command not
+  supported"). That is likely what the 3.1 ROM's `scsi.device` makes of the IDE abort the emulator
+  returns, not a media or not-ready error. Find out, and retry with `media` (`ERR_UNC`) and on a SCSI
+  target, in case PFS3 handles some error codes differently.
+- Settle whether showing the requester despite the caller's `pr_WindowPtr = -1` is a bug. A handler's
+  own requesters normally go by its own process's `pr_WindowPtr`, not the caller's, so this is
+  probably normal, though it leaves an unattended machine stuck. File it separately only if the DOS
+  conventions say otherwise.
 - If possible, confirm on real hardware.

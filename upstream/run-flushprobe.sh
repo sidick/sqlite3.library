@@ -1,7 +1,7 @@
 #!/bin/sh
 # Reproduce the PFS3 and SFS flush reports (upstream/pfs3-flush.md, upstream/sfs-flush.md): run flushprobe on a
 # partition of the disk research/phase0/fs-matrix.sh built, cut the disk under it after CUT device writes, and
-# print, every 10 ms of emulated time around the cut, the disk's request counts next to the probe's log.
+# print, every 10 ms of emulated time, the disk's request counts next to the probe's log.
 #   WORK   the directory fs-matrix.sh built (fs.hdf, fs.toml)
 #   FS     partitions to run on (default: PFS0 SFS0)
 #   CUT    device writes before the cut (default 30)
@@ -13,35 +13,42 @@
 : ${MODE:=cut} ${OUT:=$WORK/flushprobe} ${TOOLCHAIN:=/opt/m68k-amigaos-gcc-16.2}
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
 make -f Makefile.amiga build/amiga/launcher > /dev/null || exit 1
-mkdir -p $OUT && $TOOLCHAIN/bin/m68k-amigaos-gcc -Os -m68020-60 -noixemul -Wall -o $OUT/flushprobe upstream/flushprobe.c || exit 1
+mkdir -p "$OUT" && "$TOOLCHAIN/bin/m68k-amigaos-gcc" -Os -m68020-60 -noixemul -Wall -o "$OUT/flushprobe" upstream/flushprobe.c || exit 1
 IDE='{"kind":"ide","unit":0}'
 counts(){ tr -d '\n ' | grep -o '"\(cut\|requests\|reads\|writes\|flushes\|errored\)":[a-z0-9]*' | tr '\n' ' '; }
+case $MODE in
+  error) action='"action":"error","code":"not_ready"';;
+  cut)   action='"action":"cut"';;
+  *)     echo "MODE=$MODE: cut or error"; exit 1;;
+esac
 for fs in $FS; do
-  R=$OUT/$fs; rm -rf $R; mkdir -p $R
-  cp $OUT/flushprobe build/amiga/launcher $WORK/fs.hdf $R/
-  sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
-  copperline --config $R/fs.toml --noaudio --run $R/launcher --run-args "RunProg:flushprobe $fs:probe.bin" \
-    --run-stack 8192 --control 127.0.0.1:0 --control-info $R/ccp.json 2> $R/err.txt & pid=$!
-  i=0; while [ ! -s $R/ccp.json ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
-  ctl(){ copperline-ctl --info $R/ccp.json "$@"; }
-  case $MODE in
-    error) action='"action":"error","code":"not_ready"';;
-    *)     action='"action":"cut"';;
-  esac
-  ctl disk.fault.set "{\"target\":$IDE,\"id\":\"c\",\"policy\":{\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$CUT},$action}]}}" > /dev/null
+  R="$OUT/$fs"; rm -rf "$R"; mkdir -p "$R" || exit 1
+  cp "$OUT/flushprobe" build/amiga/launcher "$WORK/fs.hdf" "$R/" || exit 1
+  sed "s#^master = .*#master = \"$R/fs.hdf\"#" "$WORK/fs.toml" > "$R/fs.toml"
+  copperline --config "$R/fs.toml" --noaudio --run "$R/launcher" --run-args "RunProg:flushprobe $fs:probe.bin" \
+    --run-stack 8192 --control 127.0.0.1:0 --control-info "$R/ccp.json" 2> "$R/err.txt" & pid=$!
+  i=0; while [ ! -s "$R/ccp.json" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+  [ -s "$R/ccp.json" ] || { echo "== $fs: the emulator did not start (see $R/err.txt)"; kill -9 $pid 2>/dev/null; exit 1; }
+  ctl(){ copperline-ctl --info "$R/ccp.json" "$@"; }
+  # a run without the fault would look just like the SFS bug, so make sure it is in place
+  ctl disk.fault.set "{\"target\":$IDE,\"id\":\"c\",\"policy\":{\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$CUT},$action}]}}" \
+    | grep -q '"result"' || { echo "== $fs: could not inject the fault"; ctl shutdown > /dev/null 2>&1; kill -9 $pid 2>/dev/null; exit 1; }
   echo "== $fs ($MODE after $CUT writes)"
-  # every 10 ms from 2.5 s to 5 s, printing a line whenever the counts or the log change
-  prev=; t=250
-  while [ $t -lt 500 ]; do
-    t=$((t+1)); ctl run_until "{\"seconds\":$(printf '%d.%02d' $((t/100)) $((t%100)))}" > /dev/null
+  # every 10 ms of emulated time, a line whenever the counts or the log change; until 1.5 s after the fault
+  # struck, or 30 s if it never does
+  prev=; t=0; until_t=3000
+  while [ $t -lt $until_t ]; do
+    t=$((t+1)); ctl run_until "{\"seconds\":$(printf '%d.%02d' $((t/100)) $((t%100)))}" > /dev/null || break
     c=$(ctl disk.fault.stats "{\"target\":$IDE}" | counts)
-    l=$(tail -1 $R/probe.log 2>/dev/null)
-    [ "$c$l" != "$prev" ] && { printf 't=%d.%02d %s| %s\n' $((t/100)) $((t%100)) "$c" "$l"; prev="$c$l"; }
+    l=$(tail -1 "$R/probe.log" 2>/dev/null)
+    [ "$c$l" != "$prev" ] && [ -n "$l" ] && { printf 't=%d.%02d %s| %s\n' $((t/100)) $((t%100)) "$c" "$l"; prev="$c$l"; }
+    [ $until_t = 3000 ] && case $c in *'"cut":true'*|*'"errored":'[1-9]*) until_t=$((t+150));; esac
   done
+  [ $until_t = 3000 ] && echo "-- the fault never struck: no write past the first $CUT by 30 s"
   ctl run_until '{"seconds":40}' > /dev/null
   echo "-- at 40 s: $(ctl disk.fault.stats "{\"target\":$IDE}" | counts)"
-  ctl disk.fault.stats "{\"target\":$IDE}" > $R/stats.json
+  ctl disk.fault.stats "{\"target\":$IDE}" > "$R/stats.json"
   ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null
-  echo "-- probe.log ($R/probe.log), screen at 40 s: $R/end.png"; cat $R/probe.log
+  echo "-- probe.log ($R/probe.log), screen at 40 s: $R/end.png"; cat "$R/probe.log"
   ctl shutdown > /dev/null 2>&1; wait $pid
 done

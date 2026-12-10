@@ -57,9 +57,11 @@ A small probe makes this visible: write 2 KB, send `ACTION_FLUSH`, close, repeat
 partway through.
 
 - **PFS3:** a flush whose device writes failed still returned success. The handler then put up its
-  own error requester, although the program had turned requesters off, and waited there.
-- **SFS:** from the first failed device write on, every write, flush and close returned success. SFS
-  kept sending writes, every one failed, and it sent no further flush to the drive.
+  own error requester and waited there (the program's own requester setting doesn't govern the
+  handler's).
+- **SFS:** from the cut on, every write, flush and close returned success. With device writes failing
+  instead of cut (the probe's `MODE=error`, where failed requests are counted), SFS can be seen to keep
+  sending writes, every one failing, while still reporting success.
 
 SQLite trusts the flush. That is all a program can do: its commit is durable only if the flush
 before it was. So on both, the transaction being committed at the moment of the cut can be reported

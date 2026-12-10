@@ -5,9 +5,11 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 int main(int argc, char **argv){
-  FILE *log = fopen("RunProg:probe.log", "w");
+  FILE *log;
   static char buf[2048];
   int i;
+  if( argc < 2 ) return 10;
+  if( !(log = fopen("RunProg:probe.log", "w")) ) return 20;
   ((struct Process *)FindTask(0))->pr_WindowPtr = (APTR)-1;
   for(i=0; i<40; i++){
     BPTR fh = Open((STRPTR)argv[1], MODE_READWRITE);
@@ -15,6 +17,7 @@ int main(int argc, char **argv){
     if( !fh ){ fprintf(log, "%d open failed %ld\n", i, IoErr()); fflush(log); continue; }
     Seek(fh, 0, OFFSET_END);
     memset(buf, i, sizeof buf);
+    SetIoErr(0);
     w = Write(fh, buf, sizeof buf); err = IoErr();
     fprintf(log, "%d write %ld (%ld)", i, w, err);
     fprintf(log, " flushing"); fflush(log);

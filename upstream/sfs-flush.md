@@ -6,9 +6,8 @@ Status: **draft, not filed.** See "Before filing" at the end.
 
 Once the disk under an SFS volume starts failing writes, SmartFilesystem keeps returning success
 for `Write()`, `ACTION_FLUSH` and `Close()`. It keeps sending writes to the device, every one fails,
-and it never tells the caller. It also stops sending the device any flush (`CMD_UPDATE`) from the
-first failed write on. A program that writes a file and flushes it cannot find out that nothing
-reached the disk.
+and it never tells the caller. A program that writes a file and flushes it cannot find out that
+nothing reached the disk.
 
 ## Version and setup
 
@@ -53,8 +52,12 @@ What the excerpt shows:
 - All 40 iterations completed, and every `Write`, flush and `Close` returned success with
   `IoErr()` 0.
 - 178 device writes failed. SFS went on sending writes, and every one failed.
-- The device flush count stayed at 30 from the first failed write on.
 - No requester was shown.
+
+The device's flush count (`flushes`) is not SFS's `CMD_UPDATE`. Before the fault it equals the
+write count on PFS3 and SFS alike, and on both it stops at the first failed write. So it follows
+successful writes, in the ROM's `scsi.device` or in the emulator. It says nothing about whether SFS
+asked for a flush.
 
 With a power cut (`MODE=cut`) the results are the same: all 40 iterations succeed. (After a cut,
 Copperline fails every request without counting it, so the counts freeze at the cut.)
@@ -80,6 +83,8 @@ with `FULL`. If the flush had failed, the commit would have failed and been repo
 
 - Try the latest SFS for 68k: whatever came after 1.279 on Aminet or in the AROS tree. Also check
   its source to see how a failed `CMD_WRITE` is meant to reach the caller.
+- Find out whether SFS sends `CMD_UPDATE` at all on `ACTION_FLUSH`, and what the 3.1 ROM's
+  `scsi.device` does with it (the device flush count above can't tell).
 - Check whether the error code matters. These runs used IDE "abort" through the 3.1 ROM's
   `scsi.device`, so retry with `media` (`ERR_UNC`) and on a SCSI target (`MODE=error` plus a
   different `"code"` and target in the script).
