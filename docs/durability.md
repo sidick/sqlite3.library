@@ -10,7 +10,7 @@ on each file system, and what that means for programs.
 
 - **First boot:** it writes one transaction after another. Each adds one to a counter and one row
   to a log, and the program notes on the host which transactions SQLite reported committed.
-- **The cut:** Copperline's disk fault injection cuts the IDE disk after N writes. Every later
+- **The cut:** Copperline's disk fault injection cuts the disk after N writes. Every later
   request fails, as it would after a power cut. The machine then gets a cold reset with the disk
   back.
 - **Second boot:** the program waits for the volume to be validated, then opens the database,
@@ -25,8 +25,15 @@ built:
 
     WORK=... tools/test-crash-on-amigaos.sh                    # synchronous=EXTRA, all three
     WORK=... SYNC=FULL FS=SFS0 tools/test-crash-on-amigaos.sh
+    WORK=... TARGET=copperhf tools/test-crash-on-amigaos.sh    # the disk on copperhf.device
+
+The disk is on the A1200's IDE, through the ROM's `scsi.device`, unless `TARGET=copperhf` puts it on
+Copperline's `copperhf.device` instead: the same disk image, through a driver that reports failed
+writes. There a lost commit fails the run; on IDE it is counted as the file system's (`LIARS`).
 
 ## Results (Kickstart 3.1, SQLite's default rollback journal)
+
+On the IDE disk, through the ROM's `scsi.device`:
 
 | File system | Database consistent after the cut | Committed transactions kept |
 |---|---|---|
@@ -36,6 +43,18 @@ built:
 
 Never more than the one commit in flight was lost. The ranges are over builds of the library: a
 change in its code moves where in a commit each cut lands.
+
+The same disk on `copperhf.device`, which reports failed writes (PFS3 19.2, one build of the library):
+
+| File system | Database consistent after the cut | Committed transactions kept, `EXTRA` | `FULL` |
+|---|---|---|---|
+| SFS 1.279 | 13 of 13 | 13 of 13 | the last commit rolled back in 7 of 13, as `FULL` allows |
+| PFS3 (pfs3aio) | 13 of 13 | 13 of 13 | the last commit rolled back in 6 of 13, as `FULL` allows |
+| FFS 40 (ROM) | when the volume survives | in every run where it did (5 of 26) | |
+
+With a driver that reports failed writes, `synchronous=EXTRA` on SFS or PFS3 lost no transaction
+reported committed. (One SFS run's emulator was killed from outside after its check had passed; it
+passed again when rerun.) FFS's volume damage is its own and the same on either driver.
 
 **SQLite has not been found at fault in any run.** Every database that could be read was consistent.
 Every loss happened where SQLite was told that data was on the disk when it was not: by FFS's flush, and
@@ -75,8 +94,8 @@ SQLite trusts the flush. That is all a program can do: its commit is durable onl
 before it was. So on these drivers, the transaction being committed at the moment of the cut can be
 reported committed and then be missing after the reboot. The database is still consistent, and only
 that one transaction is lost. Whether it is lost depends on where in the commit the cut lands, which is
-why the counts vary between runs of different builds. If the device reported the failed writes, the
-commit would fail instead of being reported.
+why the counts vary between runs of different builds. On `copperhf.device`, which reports them, no such
+loss happened (the tables above).
 
 Why PFS3 lost more of these than SFS was not looked into. Not ours to fix, nor the file systems': see
 "To report upstream" below.
@@ -94,11 +113,15 @@ Why PFS3 lost more of these than SFS was not looked into. Not ours to fix, nor t
   of 13, SFS from 4 or 5 to 0 to 2); the rest come from writes the device reported done that had failed.
 
 For a program that must lose as little as possible: use `PRAGMA synchronous=EXTRA`, and keep the
-database on SFS or PFS3, not FFS. On Kickstart 3.1 none of the three can promise that a transaction
-reported committed survives a power cut at that moment; SFS and PFS3 do promise a consistent database.
+database on SFS or PFS3, not FFS. Behind the ROM's `scsi.device` none of the three can promise that a
+transaction reported committed survives a power cut at that moment; SFS and PFS3 do promise a
+consistent database. Behind a driver that reports failed writes (here `copperhf.device`), SFS and PFS3
+with `EXTRA` kept every transaction reported committed.
 
-Because every file system tested may lose that one commit, the cut runs cannot tell a write wrongly
-reported done from the library forgetting to flush. Two other checks cover the library: on the host, `test_dir_sync` in
+On IDE, because every file system tested may lose that one commit, the cut runs there cannot tell a
+write wrongly reported done from the library forgetting to flush. On `copperhf.device` they can: a
+lost commit fails the run, and with `EXTRA` none was lost on SFS or PFS3. Two other checks cover the
+library too: on the host, `test_dir_sync` in
 `test/vfs_test.c` checks that the VFS asks for the flush under `EXTRA`; on Kickstart, the crash script's
 control run (the same writer, no fault, 20 seconds) must commit with none failing, and under `EXTRA` a
 journal directory that cannot be locked, or a flush the file system refuses where its reply is believed

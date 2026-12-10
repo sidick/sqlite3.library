@@ -27,8 +27,12 @@
 #            this test does not model). The verdicts go by the level the writer reports, and a run
 #            whose writer reports another level fails. At FULL the journal's deletion, which
 #            commits a transaction, is not flushed, so the last commit may be rolled back.
+#   TARGET   ide (default): the A1200's IDE, through the ROM's scsi.device; or copperhf: the same disk on
+#            Copperline's copperhf.device, which reports failed writes (the ROM's scsi.device does not,
+#            docs/durability.md)
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
-#            (default: all three; docs/durability.md): a lost commit in flight is the file system's.
+#            (default: all three on ide, none on copperhf; docs/durability.md): a lost commit in flight
+#            is then the file system's (in truth the ROM driver's) rather than a failure.
 # Results counted as the file system's, not failures: that loss on a liar, and an FFS volume its
 # validator cannot repair after the cut (the verdict underneath is shown with it), when the checker
 # finished (it turns off requesters, so a volume it cannot write to fails rather than blocks). A
@@ -39,22 +43,31 @@
 # (test_dir_sync in test/vfs_test.c); the control run catches a journal flush that cannot be sent or
 # is refused, not one that is skipped.
 : ${WORK:?directory with fs.toml and fs.hdf from research/phase0/fs-matrix.sh}
-: ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${LIARS=FFS0 PFS0 SFS0}
+: ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${TARGET:=ide}
+case $TARGET in
+  ide)      : ${LIARS=FFS0 PFS0 SFS0};;
+  copperhf) : ${LIARS=};;
+  *)        echo "TARGET=$TARGET: ide or copperhf"; exit 1;;
+esac
 : ${LIMIT:=3600}
 : ${CUTS=40 97 151 230 333 418 560 702 876 1033 1500 2222 3001}
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
 case $LIMIT in ''|0*|*[!0-9]*|????????*) echo "LIMIT=$LIMIT: a whole number of seconds, 1 to 9999999"; exit 1;; esac
 case $(echo "$SYNC" | tr a-z A-Z) in FULL|2) SYNC=FULL;; EXTRA|3) SYNC=EXTRA;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
 make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/crash_test build/amiga/launcher > /dev/null || exit 1
-IDE='{"kind":"ide","unit":0}'
+DISK="{\"kind\":\"$TARGET\",\"unit\":0}"
 pass=0; fail=0; fsfail=0
 count(){ case $1 in ok*) pass=$((pass+1));; fs:*) fsfail=$((fsfail+1));; *) fail=$((fail+1));; esac; }
 
 # boot NAME FS: a fresh disk and a paused machine running the writer, with ctl() talking to it
 boot(){
-  R=$WORK/crash/$SYNC-$2-$1; rm -rf $R; mkdir -p $R/libs
+  R=$WORK/crash/$TARGET-$SYNC-$2-$1; rm -rf $R; mkdir -p $R/libs
   cp build/amiga/sqlite3.library $R/libs/ && cp build/amiga/crash_test build/amiga/launcher $R/ && cp $WORK/fs.hdf $R/fs.hdf || exit 1
-  sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
+  if [ $TARGET = copperhf ]; then
+    sed -e 's#^\[ide\]#[copperhf]#' -e "s#^master = .*#unit0 = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
+  else
+    sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
+  fi
   copperline --config $R/fs.toml --noaudio --run $R/launcher --run-args "RunProg:crash_test $2:crash.db $SYNC" --run-stack 4096 \
     --control 127.0.0.1:0 --control-info $R/ccp.json 2>> $R/err.txt &
   pid=$!; DEADLINE=$(( $(date +%s) + LIMIT ))
@@ -148,15 +161,15 @@ for fs in $FS; do
 
   for n in $CUTS; do
     boot $n $fs || { echo "$SYNC $fs cut after $n writes: copperline did not start (see $R/err.txt)"; count fail; continue; }
-    ctl disk.fault.set "{\"target\":$IDE,\"seed\":$n,\"id\":\"crash\",\"policy\":{\"on_clear\":\"drop\",\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$n},\"action\":\"cut\"}]}}" > /dev/null
+    ctl disk.fault.set "{\"target\":$DISK,\"seed\":$n,\"id\":\"crash\",\"policy\":{\"on_clear\":\"drop\",\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$n},\"action\":\"cut\"}]}}" > /dev/null
     # run until the cut has happened
     t=0; cut=no; halted=; chalted=; after=
     while [ $t -lt 900 ]; do
       t=$((t+5)); runto $t write || { halted=$STOPPED; break; }
-      ctl disk.fault.stats "{\"target\":$IDE}" | grep -q '"cut": *true' && { cut=yes; break; }
+      ctl disk.fault.stats "{\"target\":$DISK}" | grep -q '"cut": *true' && { cut=yes; break; }
     done
     [ -z "$halted" ] && { t=$((t+3)); runto $t write || halted=$STOPPED; }   # a little longer
-    ctl disk.fault.stats "{\"target\":$IDE}" > $R/stats.json 2>&1
+    ctl disk.fault.stats "{\"target\":$DISK}" > $R/stats.json 2>&1
     alive=; kill -0 $pid 2>/dev/null && alive=1
     if grep -q '"cut": *true' $R/stats.json; then cut=yes
     elif [ $cut = no ] && [ -z "$alive" ]; then cut=unknown; fi
@@ -166,7 +179,7 @@ for fs in $FS; do
     if [ -n "$halted" ] && [ $cut = yes ] && [ -n "$alive" ]; then after=$halted; halted=; fi
     if [ -z "$halted" ]; then                            # the power comes back, and the checker runs
       DEADLINE=$(( $(date +%s) + LIMIT ))                # the checker's own time
-      ctl disk.fault.clear "{\"target\":$IDE}" > /dev/null
+      ctl disk.fault.clear "{\"target\":$DISK}" > /dev/null
       ctl machine.reset '{"kind":"cold"}' > /dev/null
       while [ $t -lt 1800 ] && ! grep -q '^check:' $R/check.log 2>/dev/null; do
         t=$((t+5)); runto $t || { chalted=$STOPPED; break; }
