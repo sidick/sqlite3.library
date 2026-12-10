@@ -48,7 +48,7 @@ static void scsi(FILE *log, struct IOStdReq *r, UBYTE *buf)
 {
   struct SCSICmd sc;
   UBYTE *cdb = buf + CDB_OFF, *sense = buf + SENSE_OFF;
-  int k;
+  int k, at;
   for(k=0; k<3; k++){
     memset(buf, 0x66+k, 512);
     memset(cdb, 0, CDB_LEN);
@@ -69,11 +69,13 @@ static void scsi(FILE *log, struct IOStdReq *r, UBYTE *buf)
     r->io_Length = sizeof sc;
     DoIO((struct IORequest *)r);
     fprintf(log, "%-18s try %d: io_Error %d scsi_Status %d ", "HD_SCSICMD write", k, (int)r->io_Error, (int)sc.scsi_Status);
-    /* Decoded by its response code, which the driver must have written (the buffer was zeroed before the
-    ** try): fixed format (0x70/0x71) has the key in byte 2, descriptor format (0x72/0x73) in byte 1. */
-    if( (sense[0] & 0x7e)==0x70 ) fprintf(log, "sense key %d", sense[2] & 15);
-    else if( (sense[0] & 0x7e)==0x72 ) fprintf(log, "sense key %d", sense[1] & 15);
-    else fprintf(log, "no sense data (first byte 0x%02x)", sense[0]);
+    /* The key is in byte 2 of fixed-format sense (0x70/0x71), byte 1 of descriptor format (0x72/0x73).
+    ** Decoded only when the driver wrote that response code (the buffer was zeroed before the try) and
+    ** reports having returned the key's byte. */
+    at = (sense[0] & 0x7e)==0x70 ? 2 : (sense[0] & 0x7e)==0x72 ? 1 : -1;
+    if( at>0 && sc.scsi_SenseActual>at ) fprintf(log, "sense key %d", sense[at] & 15);
+    else if( sc.scsi_SenseActual==0 && sense[0]==0 ) fprintf(log, "no sense data");
+    else fprintf(log, "sense not decoded (first byte 0x%02x)", sense[0]);
     fprintf(log, " (%u bytes reported)", (unsigned)sc.scsi_SenseActual);
     fprintf(log, " scsi_Actual %lu\n", (unsigned long)sc.scsi_Actual);
     fflush(log);
