@@ -69,7 +69,8 @@ static void scsi(FILE *log, struct IOStdReq *r, UBYTE *buf)
     r->io_Length = sizeof sc;
     DoIO((struct IORequest *)r);
     fprintf(log, "%-18s try %d: io_Error %d scsi_Status %d ", "HD_SCSICMD write", k, (int)r->io_Error, (int)sc.scsi_Status);
-    fprintf(log, "sense key %d (%u bytes reported)", sense[2] & 15, (unsigned)sc.scsi_SenseActual); /* zeroed before each try */
+    if( sc.scsi_SenseActual || sense[0] ) fprintf(log, "sense key %d (%u bytes reported)", sense[2] & 15, (unsigned)sc.scsi_SenseActual);
+    else fprintf(log, "no sense data");          /* neither reported nor written: the buffer is zeroed before each try */
     fprintf(log, " scsi_Actual %lu\n", (unsigned long)sc.scsi_Actual);
     fflush(log);
   }

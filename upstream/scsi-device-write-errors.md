@@ -6,7 +6,8 @@ Status: **draft, not filed.** Seen in an emulator only; see "Before filing" at t
 
 The Kickstart ROM's `scsi.device` returns `io_Error` 0 for a `CMD_WRITE` that the drive failed. A file
 system writing through it, as FFS, PFS3 and SFS do with `CMD_WRITE` on these drivers, cannot know that
-its data did not reach the disk, so it reports flushes and closes as done. Failed reads are reported.
+its data did not reach the disk, so it reports flushes and closes as done. Failed reads are reported
+(A1200 IDE, 40.12 and 47.4).
 
 ## Versions
 
@@ -16,19 +17,20 @@ drive's own counts (Copperline's `disk.fault.stats`) show each request reached i
 | ROM | Machine | `scsi.device` | `CMD_WRITE` | `TD_WRITE64`, `NSCMD_TD_WRITE64` | `HD_SCSICMD` write | `CMD_READ` |
 |---|---|---|---|---|---|---|
 | 3.1 (40.68) | A1200, IDE | 40.12 | 0 | not supported (-3) | 0, status 0 | 3 |
-| 3.2 (47.96) | A1200, IDE | 47.4 | 0 | 0 | not run | not run |
+| 3.2 (47.96) | A1200, IDE | 47.4 | 0 | 0 (each its own boot) | 0, status 0 | 3 |
 | 3.1 (40.68) | A3000, SCSI | 40.12 | 0 | not supported (-3) | 45, CHECK CONDITION, sense key 3 | (1) |
 
 The numbers are the `io_Error` the device returned. 0 means the failed request was reported done.
 
 - **The same after a power cut.** With the drive cut (every request fails from then on), `CMD_WRITE`
-  still returns 0, with 40.12 on the A1200 and the A3000. Not run with 37.64 or 47.4.
+  still returns 0, with 40.12 and 47.4 on the A1200 and 40.12 on the A3000. Not run with 37.64.
 - **On the A3000 the drive's error reaches the driver.** The same failed write sent as `HD_SCSICMD`
   comes back with `io_Error` 45 (`HFERR_BadStatus`), CHECK CONDITION and the sense key that was injected
   (3, MEDIUM ERROR; 2, NOT READY). Through `CMD_WRITE` it comes back as success: the error is discarded.
-- **On the A1200's IDE no failed write is reported by any command.** Whether the driver discards the
-  error or never checks the drive's status after a write was not established. A failed `CMD_READ` is
-  reported (`io_Error` 3), after 11 tries (33 reads at the drive for 3 requests).
+- **On the A1200's IDE no failed write is reported by any write command tested** (40.12 and 47.4; the
+  table's IDE rows). Whether the driver discards the error or never checks the drive's status after a
+  write was not established. A failed `CMD_READ` is reported (`io_Error` 3) by both, after 11 tries
+  (33 reads at the drive for 3 requests).
 - **3.0** (`scsi.device` 37.64, A1200) gave the same for `CMD_WRITE`, `HD_SCSICMD` and `CMD_READ` in an
   earlier run that sent them all in one boot, so that its counts do not show each request arriving.
 - **Writes are not retried.** Each failed write that reached the drive did so once: three requests,
