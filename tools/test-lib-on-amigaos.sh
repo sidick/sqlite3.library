@@ -2,6 +2,7 @@
 # Run the boundary client against sqlite3.library on real Kickstart 3.1 in Copperline, and compare
 # its transcript with the host reference (make test-abi).
 #   ROM        Kickstart ROM (default: volamos's A1200 3.1, 40.68)
+#   NO_VBCC    skip the vbcc client run (it needs the system math libraries)
 #   STACK      the caller's stack in bytes (default 262144; the library must also work with 4096)
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
 make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/abi_client_vbcc build/amiga/lib_dead build/amiga/launcher > /dev/null || exit 1
@@ -31,6 +32,8 @@ if [ -f $MATHLIB ]; then
     --run-stack ${STACK:-262144} --exit-on-return --screenshot-after 400 $V/end.png $ROM > /dev/null 2> $V/err.txt
   diff build/host/abi_ref.out $V/vbcc.log > $V/diff.txt && echo "real Kickstart, vbcc client: transcript identical to the host reference" \
     || { echo "vbcc client DIFFERS (see $V/diff.txt):"; head -10 $V/diff.txt; exit 1; }
+elif [ -n "$NO_VBCC" ]; then
+  echo "vbcc client not run on Kickstart (NO_VBCC set)"
 else
-  echo "vbcc client not run on Kickstart: no MATHLIB"
+  echo "vbcc client: no $MATHLIB to give it (and mathieeedoubtrans.library beside it); set MATHLIB, or NO_VBCC=1 to skip"; exit 1
 fi

@@ -4,10 +4,10 @@ CFLAGS  = -O2 -g -std=c99 -D_GNU_SOURCE -Wall -Wno-unused-parameter -Wno-missing
           -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h
 B       = build/host
 
-.PHONY: test-softfloat-68k test-host test-lockmgr test-localtime test-softfloat test-softfloat-full test-tsan test-asan clean
+.PHONY: test-abi-volamos test-softfloat-68k test-host test-lockmgr test-localtime test-softfloat test-softfloat-full test-tsan test-asan clean
 test-host: test-lockmgr test-localtime test-softfloat $(B)/vfs_test
 	$(B)/vfs_test
-	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ] && command -v volamos >/dev/null; then $(MAKE) test-softfloat-68k; else echo 'test-softfloat-68k skipped: needs the 68k toolchain and volamos'; fi
+	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ] && command -v volamos >/dev/null; then $(MAKE) test-softfloat-68k test-abi-volamos; else echo 'test-softfloat-68k and test-abi-volamos skipped: need the 68k toolchain and volamos'; fi
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) test-abi; else echo 'test-abi skipped: no 68k toolchain at $(TOOLCHAIN)'; fi
 
 test-localtime: test/localtime_test.c src/os_time.c

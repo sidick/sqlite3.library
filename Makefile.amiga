@@ -103,7 +103,9 @@ $(B)/softfloat_68k: test/softfloat_68k.c $(B)/softfloat.o
 # The toolchain's vc.config names the build machine's directories; this is a copy pointing at TOOLCHAIN.
 # vbcc's own soft-float calls the system math library; the point here is the call boundary, not the arithmetic.
 $(B)/vbcc.config: $(TOOLCHAIN)/bin/vc.config
+	@mkdir -p $(B)
 	sed 's#/Users/runner/m68k-amigaos-gcc-16.2#$(TOOLCHAIN)#g' $< > $@
+	@! grep -q /Users/runner $@ || { echo "vc.config names a build directory this rule does not know; fix the sed"; rm $@; exit 1; }
 
 $(B)/abi_client_vbcc: test/abi_client.c $(GEN)/sqlite3.h $(GEN)/inline/sqlite3_vbcc.h $(B)/vbcc.config
 	$(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c -lmieee

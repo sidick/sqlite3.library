@@ -81,7 +81,7 @@ static void test_values(sqlite3 *db)
   static const unsigned long hi[] = { 0x00000000UL, 0x80000000UL, 0x3FF00000UL, 0xBFF80000UL, 0x400921FBUL,
     0x7E37E43CUL, 0x81A56E1FUL, 0x00000000UL, 0x7FEFFFFFUL, 0x419D6F34UL };
   static const unsigned long lo[] = { 0x00000000UL, 0x00000000UL, 0x00000000UL, 0x00000000UL, 0x54442D18UL,
-    0x8800759CUL, 0xC2F8F359UL, 0x00000001UL, 0xFFFFFFFFUL, 0x54000000UL };
+    0x8800759CUL, 0xC2F8F359UL, 0x00000001UL, 0xFFFFFFFFUL, 0x57F35BA8UL };
   double dbls[sizeof(hi)/sizeof(hi[0])];
   unsigned i;
   for(i=0;i<sizeof(hi)/sizeof(hi[0]);i++){ unsigned long long b = ((unsigned long long)hi[i] << 32) | lo[i]; memcpy(&dbls[i], &b, 8); }
