@@ -69,12 +69,12 @@ static void scsi(FILE *log, struct IOStdReq *r, UBYTE *buf)
     r->io_Length = sizeof sc;
     DoIO((struct IORequest *)r);
     fprintf(log, "%-18s try %d: io_Error %d scsi_Status %d ", "HD_SCSICMD write", k, (int)r->io_Error, (int)sc.scsi_Status);
-    if( sc.scsi_SenseActual>=3 ){                /* fixed format (0x70/0x71) has the key in byte 2, descriptor (0x72/0x73) in byte 1 */
-      int key = ((sense[0] & 0x7e)==0x72 ? sense[1] : sense[2]) & 15;
-      fprintf(log, "sense key %d (%u bytes)", key, (unsigned)sc.scsi_SenseActual);
-    }else{                                       /* too little for a key; the buffer was zeroed before the try */
-      fprintf(log, "sense: %u bytes reported, first byte 0x%02x", (unsigned)sc.scsi_SenseActual, sense[0]);
-    }
+    /* Decoded by its response code, which the driver must have written (the buffer was zeroed before the
+    ** try): fixed format (0x70/0x71) has the key in byte 2, descriptor format (0x72/0x73) in byte 1. */
+    if( (sense[0] & 0x7e)==0x70 ) fprintf(log, "sense key %d", sense[2] & 15);
+    else if( (sense[0] & 0x7e)==0x72 ) fprintf(log, "sense key %d", sense[1] & 15);
+    else fprintf(log, "no sense data (first byte 0x%02x)", sense[0]);
+    fprintf(log, " (%u bytes reported)", (unsigned)sc.scsi_SenseActual);
     fprintf(log, " scsi_Actual %lu\n", (unsigned long)sc.scsi_Actual);
     fflush(log);
   }
