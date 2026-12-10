@@ -98,16 +98,16 @@ $(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt 
 $(B)/abi_ref: test/abi_client.c test/abi_host_init.c $(B)/sqlite3.o $(VFSOBJS) src/*.h
 	$(CC) $(CFLAGS) -o $@ test/abi_client.c test/abi_host_init.c $(VFSOBJS) $(B)/sqlite3.o -lpthread
 
-$(B)/lib_entries.o: $(GEN)/.stamp
+$(B)/lib_entries.o: $(GEN)/.stamp src/*.h
 	$(CC) $(CFLAGS) -I$(GEN) -DSQLITE3_HOST_ABI -c -o $@ $(GEN)/lib_entries.c
-$(B)/lib_overrides.o: src/lib_overrides.c src/amilib.h
+$(B)/lib_overrides.o: src/lib_overrides.c src/*.h
 	$(CC) $(CFLAGS) -c -o $@ src/lib_overrides.c
 
 $(B)/abi_lowered: $(GEN)/.stamp test/abi_client.c test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/sqlite3.o $(VFSOBJS) src/*.h
 	$(CC) -I$(GEN) $(CFLAGS) -DSQLITE3_HOST_ABI -c -o $(B)/abi_client_lowered.o test/abi_client.c
 	$(CC) $(CFLAGS) -o $@ $(B)/abi_client_lowered.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
 
-$(B)/abi_policy: test/abi_policy.c test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/sqlite3.o $(VFSOBJS) $(GEN)/.stamp
+$(B)/abi_policy: src/*.h test/abi_policy.c test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/sqlite3.o $(VFSOBJS) $(GEN)/.stamp
 	$(CC) -I$(GEN) $(CFLAGS) -DSQLITE3_HOST_ABI -c -o $(B)/abi_policy.o test/abi_policy.c
 	$(CC) $(CFLAGS) -o $@ $(B)/abi_policy.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
 
@@ -116,9 +116,10 @@ test-abi: $(B)/abi_ref $(B)/abi_lowered $(B)/abi_policy
 	@printf '#include "sqlite3.h"\nvoid f(void){ sqlite3 *db; sqlite3_open(0, &db); }\n' > $(B)/pos.c
 	@printf '#include "sqlite3.h"\nvoid f(void){ sqlite3_auto_extension(0); }\n' > $(B)/neg.c
 	@$(CC) -I$(GEN) -Isrc -DSQLITE3_HOST_ABI -Werror=implicit-function-declaration -fsyntax-only $(B)/pos.c || { echo "abi: the control file does not compile"; exit 1; }
-	@if $(CC) -I$(GEN) -Isrc -DSQLITE3_HOST_ABI -Werror=implicit-function-declaration -fsyntax-only $(B)/neg.c 2>/dev/null; then \
+	@if $(CC) -I$(GEN) -Isrc -DSQLITE3_HOST_ABI -Werror=implicit-function-declaration -fsyntax-only $(B)/neg.c 2>$(B)/neg.err; then \
 	  echo "abi: a function that is not a vector is still declared in the client header"; exit 1; \
-	else echo "abi: functions that are not vectors are not declared"; fi
+	elif grep -q "sqlite3_auto_extension" $(B)/neg.err && grep -q "implicit" $(B)/neg.err; then echo "abi: functions that are not vectors are not declared"; \
+	else echo "abi: the negative test failed for another reason:"; cat $(B)/neg.err; exit 1; fi
 	$(B)/abi_ref > $(B)/abi_ref.out
 	$(B)/abi_lowered > $(B)/abi_lowered.out
 	diff $(B)/abi_ref.out $(B)/abi_lowered.out && echo "abi: transcripts identical ($$(wc -l < $(B)/abi_ref.out) lines)"

@@ -35,7 +35,7 @@ import re
 import sys
 
 LOWER64 = {"sqlite3_int64", "sqlite_int64", "sqlite3_uint64", "sqlite_uint64"}
-INT32_TYPEDEFS = {"size_t", "uint32_t", "int32_t", "u32", "i32", "u16", "u8", "uint16_t", "uint8_t"}  # fit a data register
+INT32_TYPEDEFS = {"uint32_t", "int32_t"}   # exactly 32 bits on every target (not size_t: 64 on a host)
 POINTER_TYPEDEFS = {"sqlite3_filename"}   # typedefs of pointers: they take address registers
 BUILTIN = {"unsigned", "signed", "long", "short", "int", "char", "double", "float", "void"}
 QUALIFIERS = {"const", "struct", "unsigned", "signed", "long", "short", "volatile"}
@@ -213,7 +213,7 @@ def check_by_value(f):
         known = BUILTIN | LOWER64 | POINTER_TYPEDEFS | INT32_TYPEDEFS | {"va_list"}
         if not toks <= known:
             sys.exit("genif: %s takes %s by value; add it to POINTER_TYPEDEFS (a pointer), LOWER64 (a 64-bit integer) or "
-                     "INT32_TYPEDEFS (32 bits or less); otherwise the boundary cannot carry it"
+                     "INT32_TYPEDEFS (exactly 32 bits); otherwise the boundary cannot carry it"
                      % (f.name, p.ctype))
 
 
