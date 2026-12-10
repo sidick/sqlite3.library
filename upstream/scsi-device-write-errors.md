@@ -11,13 +11,13 @@ its data did not reach the disk, so it reports flushes and closes as done. Faile
 
 ## Versions
 
-Each cell is one boot of `devprobe` sending that request three times to a block whose requests fail; the
+Each request kind is one boot of `devprobe` sending it three times to a block whose requests fail; the
 drive's own counts (Copperline's `disk.fault.stats`) show each request reached it and failed there.
 
 | ROM | Machine | `scsi.device` | `CMD_WRITE` | `TD_WRITE64`, `NSCMD_TD_WRITE64` | `HD_SCSICMD` write | `CMD_READ` |
 |---|---|---|---|---|---|---|
 | 3.1 (40.68) | A1200, IDE | 40.12 | 0 | not supported (-3) | 0, status 0 | 3 |
-| 3.2 (47.96) | A1200, IDE | 47.4 | 0 | 0 (each its own boot) | 0, status 0 | 3 |
+| 3.2 (47.96) | A1200, IDE | 47.4 | 0 | 0 | 0, status 0 | 3 |
 | 3.1 (40.68) | A3000, SCSI | 40.12 | 0 | not supported (-3) | 45, CHECK CONDITION, sense key 3 | (1) |
 
 The numbers are the `io_Error` the device returned. 0 means the failed request was reported done.
@@ -55,7 +55,8 @@ drive's counts next to it:
     REQ=scsiwrite upstream/run-devprobe.sh                         # HD_SCSICMD WRITE(10)
     REQ=write ACTION=cut upstream/run-devprobe.sh                  # a power cut instead
     REQ=read OP=read upstream/run-devprobe.sh                      # reads fail instead
-    REQ=query ROM=.../amiga-os-320-a1200.rom upstream/run-devprobe.sh
+    REQ=query ROM=.../amiga-os-320-a1200.rom upstream/run-devprobe.sh     # 3.2; also with scsiwrite,
+                                                                   # read OP=read, write ACTION=cut
     MACHINE=A3000 REQ=scsiwrite upstream/run-devprobe.sh           # A3000 SCSI (its 3.1 ROM by default)
 
 Copperline reports a failed IDE write as ATA does: after the last data word, the status register has

@@ -64,9 +64,11 @@ A1200's IDE with `scsi.device` 40.12 (3.1) and 47.4 (3.2), and on the A3000's SC
 (3.0) gave the same in a run that sent several kinds of request in one boot. The same holds when the
 drive has been cut, as in the crash test (40.12 on both machines, 47.4 on the A1200). On the A3000 the
 drive's error reaches the driver, since the same failed write sent as `HD_SCSICMD` is reported, and
-`CMD_WRITE` discards it. On the A1200's IDE, with 40.12 and 47.4, no write command tested reports a
-failed write while a failed read is reported, so whether the driver discards the error or never checks
-for it is not known. A file system using `CMD_WRITE` on these drivers cannot know that a write failed. On a device that does report the error (Copperline's `copperhf.device`),
+`CMD_WRITE` discards it. On the A1200's IDE a failed write is reported neither through `CMD_WRITE` nor
+through `HD_SCSICMD` (40.12 and 47.4), nor through TD64 or NSD (47.4; 40.12 does not support them),
+while a failed read is, so whether the driver discards the error or never checks for it is not known. A
+file system using `CMD_WRITE` on these drivers cannot know that a write failed. On a device that does
+report the error (Copperline's `copperhf.device`),
 PFS3 (19.2 and 26.0) and SFS both stop at the failed write with their own Retry/Cancel requester, and
 the flush is never reported done.
 
