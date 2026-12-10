@@ -8,10 +8,11 @@
 ** quietly. Any other comes from a command-line option, which is told it had no effect. */
 int shell_sqlite3_config(int op, ...)
 {
+  static int seen;                           /* bits: the start-up calls already made */
+  int bit = op==SQLITE_CONFIG_LOG ? 1 : op==SQLITE_CONFIG_URI ? 2 : op==SQLITE_CONFIG_MULTITHREAD ? 4 : 0;
   if( op==-1 ) return SQLITE_ERROR;          /* "not started": no warning at every start */
-  if( op!=SQLITE_CONFIG_LOG && op!=SQLITE_CONFIG_URI && op!=SQLITE_CONFIG_MULTITHREAD ){
-    fprintf(stderr, "sqlite3.library: SQLite's configuration is the library's; option ignored\n");
-  }
+  if( bit && !(seen & bit) ){ seen |= bit; return SQLITE_MISUSE; }   /* the first of each is the shell's own */
+  fprintf(stderr, "sqlite3.library: SQLite's configuration is the library's; option ignored\n");
   return SQLITE_MISUSE;
 }
 
@@ -20,13 +21,18 @@ int shell_sqlite3_config(int op, ...)
 int sqlite3_test_control(int op, ...){ (void)op; return 0; }
 
 /* A VFS the shell makes cannot be given to the library: it would stay registered for every program
-** after this one exits. The shell registers two: the append VFS ("apndvfs"), a static structure, and
-** with --vfstrace the trace VFS, one block from sqlite3_malloc that it does not free when this fails;
-** that block is in the library's memory, shared by every program, so it is freed here. */
+** after this one exits. Nor can the library's default be changed (-vfs NAME registers one of the
+** library's own as the default): it is every program's. The shell makes two: the append VFS
+** ("apndvfs"), a static structure, and with --vfstrace the trace VFS, one block from sqlite3_malloc that
+** it does not free when this fails; that block is in the library's memory, shared by every program, so
+** it is freed here. Anything the library knows by that name is the library's, and is left alone. */
 int sqlite3_vfs_register(sqlite3_vfs *pVfs, int makeDflt)
 {
   (void)makeDflt;
-  if( pVfs && pVfs->zName && strcmp(pVfs->zName, "apndvfs")!=0 ){
+  if( !pVfs || !pVfs->zName ) return SQLITE_ERROR;
+  if( sqlite3_vfs_find(pVfs->zName)==pVfs ){
+    fprintf(stderr, "sqlite3.library: the default VFS is the library's; -vfs ignored\n");
+  }else if( strcmp(pVfs->zName, "apndvfs")!=0 ){
     fprintf(stderr, "sqlite3.library: VFS \"%s\" not available\n", pVfs->zName);
     sqlite3_free(pVfs);
   }

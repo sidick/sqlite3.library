@@ -154,7 +154,7 @@ int main(int argc, char **argv)
   { sqlite3_stmt *st; char *res = "?";
     if( sqlite3_prepare_v2(db, "PRAGMA integrity_check", -1, &st, 0)==SQLITE_OK && sqlite3_step(st)==SQLITE_ROW ) res = (char*)sqlite3_column_text(st, 0);
     printf("integrity_check: %s\n", res);
-    ok = !strcmp(res, "ok");
+    ok = ok && !strcmp(res, "ok");
     sqlite3_finalize(st); }
   ok = ok && done==n && counter==(long)n*k && rows==(long)n*k && bad==0;
   sqlite3_close(db);

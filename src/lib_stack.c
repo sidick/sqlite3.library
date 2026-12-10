@@ -119,21 +119,33 @@ static struct StackBlock *newBlock(ULONG size)
   return b;
 }
 
-/* A kept block of the current size, or a new one. Blocks of another size are freed on the way: they
-** were made before the size changed (a retried start-up, or the fall-back below). If a stack of the
-** size set cannot be had, the library uses the default size from then on: SQLite's own needs fit in
-** it, the caller's stack may be 4 KB, and a size that failed once is not tried again on every call. */
-static struct StackBlock *takeBlock(void)
+/* A block of the given size from those kept, or a new one. Kept blocks of a size no longer used (made
+** before a retried start-up read a different setting) are freed on the way. */
+static struct StackBlock *getBlock(ULONG size)
 {
-  struct StackBlock *b, *stale = 0;
+  struct StackBlock *b, **pp, *stale = 0;
   ObtainSemaphore(&gStackLock);
-  while( (b = gFree)!=0 && b->size!=amilib_stack_size ){ gFree = b->next; b->next = stale; stale = b; }
-  if( b ) gFree = b->next;
+  for(pp=&gFree; (b = *pp)!=0; ){
+    if( b->size==size ){ *pp = b->next; break; }
+    if( b->size!=amilib_stack_size && b->size!=DEFAULT_SIZE ){ *pp = b->next; b->next = stale; stale = b; }
+    else pp = &b->next;
+  }
   ReleaseSemaphore(&gStackLock);
   while( stale ){ struct StackBlock *n = stale->next; FreeMem(stale, HEADER + stale->size); stale = n; }
-  if( !b ) b = newBlock(amilib_stack_size);
-  if( !b && amilib_stack_size > DEFAULT_SIZE && (b = newBlock(DEFAULT_SIZE))!=0 ) amilib_stack_size = DEFAULT_SIZE;
-  return b;
+  return b ? b : newBlock(size);
+}
+
+/* A stack for a caller that has `have` bytes of its own, or 0 to stay where it is (it has as much, or
+** there is no memory). If a stack of the size set cannot be had, the default size is the fall-back, for
+** this call only: SQLite's own needs fit in it, and the caller's stack may be 4 KB. Kept blocks of both
+** sizes are reused. */
+static struct StackBlock *takeBlock(ULONG have)
+{
+  struct StackBlock *b;
+  if( have >= amilib_stack_size ) return 0;
+  if( (b = getBlock(amilib_stack_size))!=0 ) return b;
+  if( amilib_stack_size > DEFAULT_SIZE && have < DEFAULT_SIZE ) return getBlock(DEFAULT_SIZE);
+  return 0;
 }
 
 static void giveBlock(struct StackBlock *b)
@@ -179,14 +191,9 @@ __asm__(
 
 void amilib_run(void (*fn)(void *), void *arg)
 {
-  struct StackBlock *b = takeBlock();
+  struct StackBlock *b = takeBlock(freeStack());
   struct StackSwapStruct ss;
-  if( !b ){ fn(arg); return; }                 /* out of memory: carry on where we are */
-  if( b->size <= freeStack() ){                /* the caller has more than we can give: stay there */
-    giveBlock(b);
-    fn(arg);
-    return;
-  }
+  if( !b ){ fn(arg); return; }                 /* enough here already, or no memory: carry on here */
   ss.stk_Lower = (APTR)((char *)b + HEADER);
   ss.stk_Upper = (ULONG)ss.stk_Lower + b->size;
   ss.stk_Pointer = (APTR)ss.stk_Upper;

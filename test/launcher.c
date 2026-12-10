@@ -28,9 +28,13 @@ int main(int argc, char **argv){
   while( i < argc ){
     cmd[0] = 0;
     for( ; i < argc && strcmp(argv[i], "--then"); i++ ){
+      const char *a = argv[i];
+      int q = strchr(a, ' ')!=0;                  /* quoted as given; a quote inside is *" to AmigaDOS */
+      if( strlen(cmd) + 2*strlen(a) + 4 > sizeof(cmd) ){ PutStr((STRPTR)"launcher: command too long\n"); return 20; }
       if( cmd[0] ) strcat(cmd, " ");
-      if( strchr(argv[i], ' ') ){ strcat(cmd, "\""); strcat(cmd, argv[i]); strcat(cmd, "\""); }   /* quoted, as given */
-      else strcat(cmd, argv[i]);
+      if( q ) strcat(cmd, "\"");
+      for( ; *a; a++ ){ char c[3] = { '*', *a, 0 }; strcat(cmd, (q && *a=='"') ? c : c + 1); }
+      if( q ) strcat(cmd, "\"");
     }
     i++;                                          /* skip --then */
     if( !cmd[0] ) continue;
