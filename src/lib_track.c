@@ -111,7 +111,7 @@ static void clearHooks(sqlite3 *db)
 }
 
 /* Databases whose dead writer left a journal on disk, waiting to be rolled back (amilib_recover). */
-typedef struct Recover { struct Recover *next; char *path; } Recover;
+typedef struct Recover { struct Recover *next; char *path; int tries; } Recover;
 static Recover *gRecover;
 
 static void queueRecover(const char *path)
@@ -120,6 +120,7 @@ static void queueRecover(const char *path)
   sqlite3_mutex *m = listMutex();
   if( !r ) return;                                  /* then the next opener recovers it */
   if( !(r->path = sqlite3_mprintf("%s", path)) ){ sqlite3_free(r); return; }
+  r->tries = 0;
   sqlite3_mutex_enter(m);
   r->next = gRecover;
   gRecover = r;
@@ -164,36 +165,67 @@ static void abandon(sqlite3 *db)
   }
 }
 
+/* True if a dead writer's database is waiting to be recovered: the caller need not switch stacks if not. */
+int amilib_recover_pending(void)
+{
+  sqlite3_mutex *m = listMutex();
+  int yes;
+  sqlite3_mutex_enter(m);
+  yes = gRecover!=0;
+  sqlite3_mutex_leave(m);
+  return yes;
+}
+
+/* Is the database's rollback journal still on disk? If not, someone has already rolled it back. */
+static int journalExists(const char *path)
+{
+  sqlite3_vfs *vfs = sqlite3_vfs_find(0);
+  char *z = sqlite3_mprintf("%s-journal", path);
+  int res = 1;                                      /* unsure: try */
+  if( z && vfs && vfs->xAccess(vfs, z, SQLITE_ACCESS_EXISTS, &res)!=SQLITE_OK ) res = 1;
+  sqlite3_free(z);
+  return res;
+}
+
 /* Roll back what dead writers left, by opening each database with a connection of the library's own: SQLite
 ** finds the journal hot and rolls it back, as after a crash. No other connection can be reading it at the
-** time (a journal is only made hot under an exclusive lock), but another can find the same journal and be
-** rolling it back: then this one is busy, and the database stays queued for the next call (the reaper runs
-** at every OpenLibrary and every refused lock). Called with no library locks held, after every dead
-** opener's files have been released. */
+** time (a journal is only made hot under an exclusive lock, which the dead writer held until abandoned), but
+** another can have found the same journal first: once it is gone, the entry is dropped. One that fails for
+** a reason that may pass (busy, out of memory, an I/O error) stays queued for the next call, the reaper
+** running at every OpenLibrary and every refused lock, up to RECOVER_TRIES times; after that, or if the file
+** cannot be opened at all, the next opener of the database recovers it as usual. Called with no library
+** locks held, after every dead opener found in the pass has been abandoned. */
+#define RECOVER_TRIES 20
 void amilib_recover(void)
 {
   sqlite3_mutex *m = listMutex();
-  Recover *todo, *again = 0, *r;
+  Recover *todo, *r;
   sqlite3_mutex_enter(m);
   todo = gRecover;
   gRecover = 0;
   sqlite3_mutex_leave(m);
   while( (r = todo)!=0 ){
-    sqlite3 *db = 0;
-    int rc;
+    int rc = SQLITE_OK, again;
     todo = r->next;
-    rc = sqlite3_open_v2(r->path, &db, SQLITE_OPEN_READWRITE, 0);
-    if( rc==SQLITE_OK ) rc = sqlite3_exec(db, "SELECT count(*) FROM sqlite_schema", 0, 0, 0);
-    sqlite3_close(db);
-    if( (rc & 0xff)==SQLITE_BUSY ){ r->next = again; again = r; }
-    else{ sqlite3_free(r->path); sqlite3_free(r); }  /* done, or never will be (the file has gone) */
-  }
-  if( again ){
-    sqlite3_mutex_enter(m);
-    for(r=again; r->next; r=r->next){}
-    r->next = gRecover;
-    gRecover = again;
-    sqlite3_mutex_leave(m);
+    if( journalExists(r->path) ){
+      sqlite3 *db = 0;
+      rc = sqlite3_open_v2(r->path, &db, SQLITE_OPEN_READWRITE, 0);
+      if( rc==SQLITE_OK ) rc = sqlite3_exec(db, "SELECT count(*) FROM sqlite_schema", 0, 0, 0);
+      sqlite3_close(db);
+    }
+    switch( rc & 0xff ){
+      case SQLITE_BUSY: case SQLITE_LOCKED: case SQLITE_NOMEM: case SQLITE_IOERR: again = 1; break;
+      default: again = 0;
+    }
+    if( again && ++r->tries<RECOVER_TRIES ){
+      sqlite3_mutex_enter(m);
+      r->next = gRecover;
+      gRecover = r;
+      sqlite3_mutex_leave(m);
+    }else{
+      sqlite3_free(r->path);
+      sqlite3_free(r);
+    }
   }
 }
 

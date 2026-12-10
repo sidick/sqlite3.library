@@ -57,5 +57,6 @@ OpenerState *amilib_state(void *base);        /* defined by the platform: lib_ma
 int amilib_tracked(OpenerState *st);
 void amilib_reap(OpenerState *st, int dead);  /* close (or, dead, abandon) every connection an opener left open */
 void amilib_recover(void);                    /* roll back what abandoned connections left on disk */
+int amilib_recover_pending(void);
 
 #endif

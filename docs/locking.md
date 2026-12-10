@@ -127,8 +127,10 @@ client's connections or finalize its statements, and none of its code is called 
 2. A write it left open is not rolled back by it. Its journal stays on disk. Once every dead opener found
    in that pass has been dealt with, the reaper opens each such database with a connection of its own
    (`amilib_recover`), so SQLite rolls the journal back as it would after a crash, before the program that
-   triggered the reaper goes on. (If another connection is rolling the same journal back at that moment,
-   the database is tried again at the next pass.)
+   triggered the reaper goes on. If another program has already rolled the journal back, there is
+   nothing to do. If recovery fails for a reason that may pass (busy, out of memory, an I/O error), the
+   database is tried again at each later pass, up to 20 times; after that it is recovered as usual by the
+   next program that opens it for writing.
 3. The clean pages in the connection's cache are freed. The rest of the connection, and whatever the
    client's destructors would have freed, stay allocated: the connection until the library is expunged,
    the client's memory until the machine is reset, as for anything else a killed Amiga program leaves. A

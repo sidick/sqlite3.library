@@ -121,9 +121,24 @@ int main(void)
   gDestroyed = 0;
   amilib_reap(&gState, 1);
   amilib_recover();
+  CHECK(!amilib_recover_pending());
   CHECK(amilib_tracked(&gState)==0);
   CHECK(gDestroyed==0);
   checkRecovered(path, "a journal on disk");
+
+  /* dead, and a live program opens the database first: it rolls the journal back itself, and the queued
+  ** recovery is dropped without opening the database */
+  fresh(path);
+  leaveWriting(base, path, "delete");
+  amilib_reap(&gState, 1);
+  CHECK(amilib_recover_pending());
+  { sqlite3 *o;
+    CHECK(sqlite3_open(path, &o)==SQLITE_OK);
+    CHECK(scalar(o, "SELECT count(*) FROM t")==10);       /* this read rolls the journal back */
+    sqlite3_close(o); }
+  checkRecovered(path, "a live program recovered first");
+  amilib_recover();
+  CHECK(!amilib_recover_pending());
 
   /* dead, PERSIST: the journal is kept but zeroed by the rollback, so it no longer counts */
   fresh(path);

@@ -254,8 +254,9 @@ static void recoverThunk(void *unused){ amilib_recover(); }
 static void shutdownThunk(void *unused){ amivfs_close_all(); sqlite3_shutdown(); }
 
 /* A program that is killed closes nothing and never calls CloseLibrary. Find openers whose task
-** has gone, abandon their connections (releasing the locks; a write left open is rolled back from its
-** journal) and drop their bases.
+** has gone, abandon their connections (releasing their locks, calling none of their code) and drop their
+** bases. Then roll back from its journal any write one left open (amilib_recover); one that cannot be yet
+** is tried again at the next pass. A write under journal_mode=OFF cannot be undone (docs/locking.md).
 ** Called when a lock is refused and at every Open, with no library lock held. */
 static void reapDead(void)
 {
@@ -275,7 +276,7 @@ static void reapDead(void)
     ** has just counted itself (Open), and an opener is only counted down by being found in the list. */
     Forbid(); m->lib.lib_OpenCnt--; Permit();
   }
-  amilib_run(recoverThunk, 0);                /* after every dead opener's locks are gone, not between */
+  if( amilib_recover_pending() ) amilib_run(recoverThunk, 0);   /* after the pass, and again at each later one */
 }
 
 static void reapHook(void){ reapDead(); }
