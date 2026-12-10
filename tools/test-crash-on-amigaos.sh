@@ -58,7 +58,6 @@ boot(){
 }
 ctl(){ copperline-ctl --info $R/ccp.json "$@"; }
 stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
-# a screenshot of the machine as it is, if the emulator is still running; "see ..." words for a verdict
 # shot [NAME]: a screenshot (NAME.png, default end.png) of the machine, if the emulator is running
 shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/${1:-end}.png\"}" > /dev/null 2>> $R/err.txt; }
 # runto T: run the machine to T emulated seconds. Stops on the way (the program's load) end a
@@ -76,10 +75,12 @@ runto(){
     if [ -n "$now" ] && [ "$now" != "$prev" ]; then k=0; else k=$((k+1)); fi
     prev=$now
   done
-  if [ -n "$now" ]; then STOPPED="the guest halted at $now seconds"
+  if [ $k -lt 10 ]; then STOPPED="the guest still short of $1 seconds after $calls calls, at $now"
+  elif [ -n "$now" ]; then STOPPED="the guest halted at $now seconds"
   else STOPPED="no reply from the emulator that gave a time"; fi
   return 1
 }
+# the "see ..." words for a verdict: the screenshots taken, and the emulator's errors
 seeing(){ w=; for f in write end; do [ -f $R/$f.png ] && w="$w$R/$f.png, "; done; echo "$w$R/err.txt"; }
 # the writer's setup line: SETUP its result code, LEVEL the synchronous level it had (0 OFF, 1 NORMAL,
 # 2 FULL, 3 EXTRA); both empty if it never got that far. BADLEVEL is set if
@@ -97,7 +98,7 @@ for fs in $FS; do
 
   # The control run: the library's commits must work on this file system.
   if boot control $fs; then
-    stopped=0; runto 20 || { stopped=1; shot; }
+    stopped=0; runto 20 || { stopped=1; shot write; }
     stop
     setupline
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
