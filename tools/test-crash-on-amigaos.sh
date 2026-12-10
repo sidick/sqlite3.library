@@ -19,9 +19,10 @@
 #   FS       partitions to test (default: FFS0 PFS0 SFS0)
 #   CUTS     the cut points, in disk writes after boot (default: a spread of 13, up to about 80
 #            transactions; empty for the control runs alone)
-#   SYNC     PRAGMA synchronous for the writer: EXTRA (the default) or FULL, however spelt (the
-#            verdicts go by the level the writer reports; any other level fails the run, as OFF and
-#            NORMAL allow losses this test does not model). At FULL the journal's deletion, which
+#   SYNC     PRAGMA synchronous for the writer: EXTRA (the default) or FULL, as a name in any case
+#            or as 3 or 2; anything else is refused before the build (OFF and NORMAL allow losses
+#            this test does not model). The verdicts go by the level the writer reports, and a run
+#            whose writer reports another level fails. At FULL the journal's deletion, which
 #            commits a transaction, is not flushed, so the last commit may be rolled back.
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
 #            (default: all three; docs/durability.md): a lost commit in flight is the file system's.
@@ -34,9 +35,9 @@
 : ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${LIARS=FFS0 PFS0 SFS0}
 : ${CUTS=40 97 151 230 333 418 560 702 876 1033 1500 2222 3001}
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
+case $(echo "$SYNC" | tr a-z A-Z) in FULL|EXTRA|2|3) ;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
 make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/crash_test build/amiga/launcher > /dev/null || exit 1
 IDE='{"kind":"ide","unit":0}'
-case $(echo "$SYNC" | tr a-z A-Z) in FULL|EXTRA|2|3) ;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
 pass=0; fail=0; fsfail=0
 count(){ case $1 in ok*) pass=$((pass+1));; fs:*) fsfail=$((fsfail+1));; *) fail=$((fail+1));; esac; }
 
@@ -46,7 +47,7 @@ boot(){
   cp build/amiga/sqlite3.library $R/libs/ && cp build/amiga/crash_test build/amiga/launcher $R/ && cp $WORK/fs.hdf $R/fs.hdf || exit 1
   sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
   copperline --config $R/fs.toml --noaudio --run $R/launcher --run-args "RunProg:crash_test $2:crash.db $SYNC" --run-stack 4096 \
-    --control 127.0.0.1:0 --control-info $R/ccp.json 2> $R/err.txt &
+    --control 127.0.0.1:0 --control-info $R/ccp.json 2>> $R/err.txt &
   pid=$!
   i=0; while [ ! -s $R/ccp.json ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
   [ -s $R/ccp.json ] && return 0
@@ -54,6 +55,9 @@ boot(){
 }
 ctl(){ copperline-ctl --info $R/ccp.json "$@"; }
 stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
+# a screenshot of the machine as it is, if the emulator is still running; "see ..." words for a verdict
+shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null 2>> $R/err.txt; }
+seeing(){ [ -f $R/end.png ] && echo "$R/end.png and $R/err.txt" || echo "$R/err.txt"; }
 # the writer's setup line: SETUP its result code, LEVEL the synchronous level it had (0 OFF, 1 NORMAL,
 # 2 FULL, 3 EXTRA), however SYNC was spelt; both empty if it never got that far. BADLEVEL is set if
 # the setup worked at a level this test does not model.
@@ -76,13 +80,13 @@ for fs in $FS; do
       now=$(ctl run_until '{"seconds":20}' | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
       now=${now:-0}; k=$((k+1))
     done
-    [ ${now%%.*} -lt 20 ] && kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null 2>> $R/err.txt
+    [ ${now%%.*} -lt 20 ] && shot
     stop
     setupline
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
     nfailed=$(grep -c '^failed' $R/write.log 2>/dev/null); nfailed=${nfailed:-0}
     if [ ${now%%.*} -lt 20 ]; then
-      verdict="CONTROL RUN STOPPED at $now seconds (the guest halted, perhaps crashed by the library, or the emulator failed; see $R/end.png and $R/err.txt)"
+      verdict="CONTROL RUN STOPPED at $now seconds (the guest halted, perhaps crashed by the library, or the emulator failed; see $(seeing))"
     elif [ "$SETUP" != 0 ]; then verdict="CONTROL FAILED: setup ${SETUP:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
     elif [ "$nfailed" -gt 0 ]; then verdict="CONTROL FAILED: $nfailed commits failed ($(grep -m1 '^failed' $R/write.log))"
     elif [ "$ncommit" -lt 5 ]; then verdict="CONTROL FAILED: only $ncommit commits by 20 seconds after power-on"
@@ -109,7 +113,7 @@ for fs in $FS; do
     ctl disk.fault.clear "{\"target\":$IDE}" > /dev/null
     ctl machine.reset '{"kind":"cold"}' > /dev/null
     while [ $t -lt 1800 ] && ! grep -q '^check:' $R/check.log 2>/dev/null; do t=$((t+5)); ctl run_until "{\"seconds\":$t}" > /dev/null; done
-    grep -q '^check:' $R/check.log 2>/dev/null || ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null
+    grep -q '^check:' $R/check.log 2>/dev/null || shot
     stop
     committed=$(grep '^committed' $R/write.log 2>/dev/null | tail -1 | cut -d' ' -f2)
     line=$(grep '^check:' $R/check.log 2>/dev/null)
@@ -128,7 +132,6 @@ for fs in $FS; do
       else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK"
-    [ -n "$BADLEVEL" ] && verdict="$BADLEVEL; $verdict"         # SYNC is checked above; this is a backstop
     if [ $cut = no ]; then
       if [ -z "$SETUP" ]; then verdict="NO CUT (the writer never set up: $(head -1 $R/write.log 2>/dev/null || echo no log)); $verdict"
       elif [ "$SETUP" != 0 ]; then verdict="NO CUT (the writer's setup failed: $(head -1 $R/write.log)); $verdict"
@@ -140,6 +143,7 @@ for fs in $FS; do
       if [ $cut = yes ]; then verdict="fs: volume not validated (underneath: $verdict)"
       else verdict="$verdict; volume not validated"; fi
     fi
+    [ -n "$BADLEVEL" ] && verdict="$BADLEVEL; $verdict"   # last, so nothing relabels it; SYNC is checked above
     printf '%-5s %-5s cut after %4d writes: last committed %4s; %s => %s\n' $SYNC $fs $n "${committed:--}" "${line#check: }" "$verdict"
     count "$verdict"
   done
