@@ -118,11 +118,10 @@ static void queueRecover(sqlite3_filename path)
 {
   Recover *r = (Recover *)sqlite3_malloc(sizeof(*r));
   sqlite3_mutex *m = listMutex();
-  const char *z;
-  if( !r ) return;                                  /* then the next opener recovers it */
+  const char *z = sqlite3_filename_journal(path);   /* the name SQLite gave it */
+  if( !z || !r ){ sqlite3_free(r); return; }        /* then the next connection to read it recovers it */
   r->path = sqlite3_mprintf("%s", path);
-  z = sqlite3_filename_journal(path);               /* the name SQLite gave it */
-  r->journal = sqlite3_mprintf("%s", z ? z : "");
+  r->journal = sqlite3_mprintf("%s", z);
   if( !r->path || !r->journal ){ sqlite3_free(r->path); sqlite3_free(r->journal); sqlite3_free(r); return; }
   sqlite3_mutex_enter(m);
   r->next = gRecover;
@@ -145,7 +144,8 @@ static void queueRecover(sqlite3_filename path)
 **                  memory, which can call client code (docs/locking.md). */
 static void abandon(sqlite3 *db)
 {
-  int i, inMemory = 0;
+  sqlite3_filename recover[12];                     /* main, temp and SQLite's default 10 attached; beyond, the next reader */
+  int i, n = 0, inMemory = 0;
   const char *z;
   clearHooks(db);
   for(i=0; (z = sqlite3_db_name(db, i))!=0; i++){
@@ -154,7 +154,7 @@ static void abandon(sqlite3 *db)
     if( !path || !path[0] || sqlite3_txn_state(db, z)!=SQLITE_TXN_WRITE ) continue;
     sqlite3_file_control(db, z, SQLITE_FCNTL_JOURNAL_POINTER, &j);
     if( !j || !j->pMethods ) continue;
-    if( amivfs_owns(j) ) queueRecover(path);
+    if( amivfs_owns(j) ){ if( n<(int)(sizeof(recover)/sizeof(recover[0])) ) recover[n++] = path; }
     else inMemory = 1;
   }
   if( inMemory ) sqlite3_exec(db, "ROLLBACK", 0, 0, 0);
@@ -166,9 +166,11 @@ static void abandon(sqlite3 *db)
     amivfs_abandon(j);
     amivfs_abandon(f);
   }
+  /* Queued only now its locks are gone: another process's reaper may take the queue at any time. */
+  for(i=0; i<n; i++) queueRecover(recover[i]);
 }
 
-/* True if a dead writer's database is waiting to be recovered: the caller need not switch stacks if not. */
+/* True if a dead writer's database is waiting to be recovered: reapDead need not switch stacks if not. */
 int amilib_recover_pending(void)
 {
   sqlite3_mutex *m = listMutex();
@@ -185,7 +187,6 @@ static int journalExists(const char *journal)
 {
   sqlite3_vfs *vfs = sqlite3_vfs_find(0);
   int res = 1;                                      /* unsure: try */
-  if( !journal[0] ) return 0;
   if( !vfs || vfs->xAccess(vfs, journal, SQLITE_ACCESS_EXISTS, &res)!=SQLITE_OK ) res = 1;
   return res;
 }
@@ -194,8 +195,7 @@ static int journalExists(const char *journal)
 ** finds the journal hot and rolls it back, as after a crash. No other connection can be reading it at the
 ** time (a journal is only made hot under an exclusive lock, which the dead writer held until abandoned).
 ** Each is tried once. If that fails (another connection was rolling the same journal back, memory ran out,
-** the disk has gone), the next program that opens the database for writing recovers it, as SQLite always
-** does. Called with no library locks held, after every dead opener found in the pass has been abandoned. */
+** the disk has gone), the next connection to read the database rolls it back, as SQLite always does. Called with no library locks held, after every dead opener found in the pass has been abandoned. */
 void amilib_recover(void)
 {
   sqlite3_mutex *m = listMutex();

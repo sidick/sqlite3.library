@@ -128,7 +128,8 @@ client's connections or finalize its statements, and none of its code is called 
    in that pass has been dealt with, the reaper opens each such database with a connection of its own
    (`amilib_recover`), so SQLite rolls the journal back as it would after a crash, before the program that
    triggered the reaper goes on. It is tried once: if it fails (out of memory, the disk has gone), the
-   next program that opens the database for writing recovers it, as SQLite always does. The reaper runs
+   next connection to read the database rolls the journal back, as SQLite always does (one that cannot
+   write the file gets an error instead). The reaper runs
    with DOS requesters off, since it works on another program's files.
 3. The clean pages in the connection's cache are freed. The rest of the connection, and whatever the
    client's destructors would have freed, stay allocated: the connection until the library is expunged,

@@ -141,7 +141,9 @@ int main(void)
   CHECK(!amilib_recover_pending());
 
   /* dead, and the database cannot be opened when recovery runs: it is tried once, then left to the next
-  ** program that opens it for writing */
+  ** connection to read it. (chmod does not stop root, so the failure is not tested then.) */
+  if( geteuid()==0 ) printf("track: skipping the failed-recovery case under root\n");
+  else{
   fresh(path);
   leaveWriting(base, path, "delete");
   amilib_reap(&gState, 1);
@@ -155,6 +157,7 @@ int main(void)
     CHECK(scalar(o, "SELECT count(*) FROM t")==10);       /* the next opener rolls it back */
     sqlite3_close(o); }
   checkRecovered(path, "recovery failed, then the next opener");
+  }
 
   /* dead, and its database deleted before recovery, the journal left: nothing to do */
   { char journal[80];
@@ -166,6 +169,7 @@ int main(void)
     unlink(path);
     amilib_recover();
     CHECK(!amilib_recover_pending());
+    CHECK(access(path, 0)!=0);                            /* not recreated from its journal */
     unlink(journal); }
 
   /* dead, PERSIST: the journal is kept but zeroed by the rollback, so it no longer counts */

@@ -285,7 +285,7 @@ static void reapDead(void)
     ** has just counted itself (Open), and an opener is only counted down by being found in the list. */
     Forbid(); m->lib.lib_OpenCnt--; Permit();
   }
-  amilib_run(recoverThunk, 0);
+  if( amilib_recover_pending() ) amilib_run(recoverThunk, 0);
   os_requesters_on(old);
 }
 
