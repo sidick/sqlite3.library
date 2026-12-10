@@ -49,7 +49,10 @@
 TARGET=$(echo "$TARGET" | tr A-Z a-z)
 case $TARGET in
   ide)      : ${LIARS=FFS0 PFS0 SFS0};;
-  copperhf) [ -n "$(echo $LIARS)" ] && { echo "LIARS=$LIARS: not on copperhf, where any lost commit fails"; exit 1; };;
+  copperhf) case $LIARS in *[![:space:]]*) echo "LIARS=$LIARS: not on copperhf, where any lost commit fails"; exit 1;; esac
+            # research/phase0/fs-matrix.sh writes [ide] last, with only its master line; boot() drops both
+            [ "$(tail -2 "$WORK/fs.toml" | head -1)" = "[ide]" ] && tail -1 "$WORK/fs.toml" | grep -q '^master = ' ||
+              { echo "$WORK/fs.toml: does not end with [ide] and its master line (as fs-matrix.sh writes it)"; exit 1; };;
   *)        echo "TARGET=$TARGET: ide or copperhf"; exit 1;;
 esac
 : ${LIMIT:=3600}
@@ -66,26 +69,8 @@ count(){ case $1 in ok*) pass=$((pass+1));; fs:*) fsfail=$((fsfail+1));; *) fail
 boot(){
   R=$WORK/crash/$TARGET-$SYNC-$2-$1; rm -rf $R; mkdir -p $R/libs
   cp build/amiga/sqlite3.library $R/libs/ && cp build/amiga/crash_test build/amiga/launcher $R/ && cp $WORK/fs.hdf $R/fs.hdf || exit 1
-  if [ $TARGET = copperhf ]; then                       # fs.toml without its ide table, the disk on copperhf
-    python3 -I - "$WORK/fs.toml" "$R/fs.hdf" > $R/fs.toml <<'EOT' || { kill9; return 1; }
-import json, sys, tomllib
-cfg = tomllib.load(open(sys.argv[1], 'rb'))
-cfg.pop('ide', None)
-cfg['copperhf'] = {'unit0': sys.argv[2]}
-def val(v):
-    if isinstance(v, bool): return 'true' if v else 'false'
-    if isinstance(v, (int, float)): return repr(v)
-    if isinstance(v, str): return json.dumps(v)
-    if isinstance(v, list): return '[' + ', '.join(val(x) for x in v) + ']'
-    raise SystemExit('fs.toml: cannot write %r' % (v,))
-def dump(t, name):
-    if name: print('[%s]' % name)
-    for k, v in t.items():
-        if not isinstance(v, dict): print('%s = %s' % (json.dumps(k), val(v)))
-    for k, v in t.items():
-        if isinstance(v, dict): dump(v, (name + '.' if name else '') + json.dumps(k))
-dump(cfg, '')
-EOT
+  if [ $TARGET = copperhf ]; then                       # fs.toml less its last two lines ([ide], checked above)
+    { sed '$d' $WORK/fs.toml | sed '$d'; printf '[copperhf]\nunit0 = "%s"\n' "$R/fs.hdf"; } > $R/fs.toml
   else
     sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
   fi
@@ -212,8 +197,8 @@ for fs in $FS; do
     committed=$(grep '^committed' $R/write.log 2>/dev/null | tail -1 | cut -d' ' -f2)
     line=$(grep '^check:' $R/check.log 2>/dev/null)
     # Counter and rows -1: the tables are not there (the setup had not committed). "integrity none":
-    # no database file, right only if nothing was committed (on a liar, the file system's). At FULL the last commit may be rolled
-    # back. On a liar any number may be missing, the database having to be consistent all the same
+    # no database file, right only if nothing was committed (on a liar, the file system's). At FULL
+    # the last commit may be rolled back. On a liar any number may be missing, the database having to be consistent all the same
     # (see LIARS); otherwise nothing may be missing.
     setupline
     verdict=$(echo "$line" | awk -v c=${committed:-0} -v full=$([ "$LEVEL" = 2 ] && echo 1 || echo 0) -v liar=$liar '{
