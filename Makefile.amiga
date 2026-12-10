@@ -93,8 +93,11 @@ $(B)/sqlite3.library: $(LIBOBJS)
 $(B)/abi_client: test/abi_client.c $(B)/softfloat.o $(GEN)/sqlite3.h
 	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c $(B)/softfloat.o
 
-$(B)/lib_dead: test/lib_dead.c $(GEN)/sqlite3.h
-	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-local-typedefs -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_dead.c
+# Single-file test programs that open the library at LIB_VERSION: a dead client (lib_dead), several at once
+# (lib_multi), the library stack's size setting (stack_setting), a power cut (crash_test).
+CLIENTS = lib_dead lib_multi stack_setting crash_test
+$(addprefix $(B)/,$(CLIENTS)): $(B)/%: test/%.c $(GEN)/sqlite3.h src/version.h
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-local-typedefs -I$(GEN) -I$(SQLITE) -Isrc -o $@ $<
 
 # The shipped soft-float object on the 68k, against vectors the host's hardware made (make test-softfloat-68k in Makefile).
 $(B)/softfloat_68k: test/softfloat_68k.c $(B)/softfloat.o
@@ -133,13 +136,6 @@ $(B)/libsqlite3.a: $(STUBDIR)/.stamp src/stub_wrappers.c src/stub_autoopen.c src
 
 $(B)/link_client: test/link_client.c $(B)/libsqlite3.a $(B)/softfloat.o
 	$(CC) -Os $(CPU) -Wall -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/link_client.c $(B)/softfloat.o -L$(B) -lsqlite3
-
-$(B)/lib_multi: test/lib_multi.c $(GEN)/sqlite3.h
-	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-local-typedefs -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_multi.c
-
-# The library stack's size setting, ENV:sqlite3/stack (make test-abi-volamos).
-$(B)/stack_setting: test/stack_setting.c $(GEN)/sqlite3.h
-	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-local-typedefs -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/stack_setting.c
 
 # ---- the shell, using sqlite3.library -----------------------------------------------------------------
 # SQLite's shell.c unchanged, against the client header and the link library. shell/lib_shell.h declares

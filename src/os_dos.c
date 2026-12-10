@@ -30,6 +30,7 @@ struct OsFile {
   int rw;
   LONG pos;          /* where the handle's file pointer is, or -1 if unknown */
   char *path;        /* kept so a shared hold can be turned into an exclusive one */
+  int flushReply;    /* the file system's ACTION_FLUSH reply means something (flush_reply_kept) */
 };
 
 struct OsIdent {
@@ -130,6 +131,27 @@ void os_ident_free(OsIdent *p){
 
 /* ------------------------------------------------------------------ files */
 
+/* Whether a file system's ACTION_FLUSH reply can be believed. FFS before V43 (Kickstart 3.1) never
+** sets it, so it is junk, including zero; every other file system's, and FFS's from V43, is kept. */
+static int flush_reply_kept(struct MsgPort *port){
+  struct InfoData *id;
+  ULONG type = 0;
+  if( ((struct Library *)DOSBase)->lib_Version >= 43 ) return 1;
+  if( !port || !(id = AllocVec(sizeof(*id), MEMF_PUBLIC | MEMF_CLEAR)) ) return 0;
+  if( DoPkt(port, ACTION_DISK_INFO, MKBADDR(id), 0, 0, 0, 0) ) type = id->id_DiskType;
+  FreeVec(id);
+  return type && (type & 0xFFFFFF00) != ID_DOS_DISK;  /* DOS\0 to DOS\7: the ROM's OFS and FFS */
+}
+
+/* Ask the file system on port to write out what it holds. A refusal is an I/O error, except "packet
+** not known", when the reply is kept. */
+static int flush_port(struct MsgPort *port, int kept){
+  LONG res;
+  SetIoErr(0);
+  res = DoPkt(port, ACTION_FLUSH, 0, 0, 0, 0, 0);
+  return kept && !res && IoErr() != ERROR_ACTION_NOT_KNOWN ? OS_IO : OS_OK;
+}
+
 int os_open(const char *zFull, int rw, int create, int excl, OsFile **pp, sqlite3_int64 *pSize){
   BPTR lock, fh = 0;
   struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, 0);
@@ -174,6 +196,7 @@ int os_open(const char *zFull, int rw, int create, int excl, OsFile **pp, sqlite
   f->fh = fh;
   f->rw = rw;
   f->pos = 0;
+  f->flushReply = flush_reply_kept(((struct FileHandle *)BADDR(fh))->fh_Type);
   *pp = f;
   *pSize = size;
   return OS_OK;
@@ -306,12 +329,7 @@ int os_sync(OsFile *f, int full){
   struct FileHandle *fh;
   if( revive(f) ) return OS_IO;
   fh = (struct FileHandle *)BADDR(f->fh);
-  if( fh && fh->fh_Type ){
-    LONG res;
-    SetIoErr(0);
-    res = DoPkt(fh->fh_Type, ACTION_FLUSH, 0, 0, 0, 0, 0);
-    if( ((struct Library *)DOSBase)->lib_Version >= 43 && !res && IoErr() != ERROR_ACTION_NOT_KNOWN ) return OS_IO;
-  }
+  if( fh && fh->fh_Type ) return flush_port(fh->fh_Type, f->flushReply);
   return OS_OK;
 }
 
@@ -327,6 +345,17 @@ int os_close(OsFile *f){
 int os_delete(const char *zFull){
   if( DeleteFile((STRPTR)zFull) ) return OS_OK;
   return map_error(IoErr());
+}
+
+/* AmigaDOS has no per-directory sync: ACTION_FLUSH asks the file system that holds the name to write
+** out everything it has (FFS, PFS3 and SFS take it handler-wide, as os_sync's does). */
+int os_sync_dir(const char *zFull){
+  struct DevProc *dp = GetDeviceProc((STRPTR)zFull, 0);
+  int rc;
+  if( !dp ) return OS_IO;
+  rc = flush_port(dp->dvp_Port, flush_reply_kept(dp->dvp_Port));
+  FreeDeviceProc(dp);
+  return rc;
 }
 
 int os_exists(const char *zFull, int *pExists){

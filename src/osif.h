@@ -72,6 +72,7 @@ int os_sync(OsFile *f, int full);
 int os_close(OsFile *f);
 
 int os_delete(const char *zFull);                     /* OS_NOENT if missing, OS_BUSY if in use */
+int os_sync_dir(const char *zFull);                   /* make a deletion in zFull's directory durable */
 int os_exists(const char *zFull, int *pExists);       /* in use by someone counts as existing */
 int os_writable(const char *zFull, int *pWritable);
 int os_fullpath(const char *zName, int nOut, char *zOut);

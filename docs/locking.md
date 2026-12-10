@@ -153,9 +153,11 @@ Not covered:
 handle's buffer). All five file systems accept it. On FFS before V43 (Kickstart 3.1) the packet
 returns before the data is written, so there it is an ordering point, not a guarantee. The reply is also
 not reliable there: FFS 3.1 never sets the result, so it comes back as junk, including zero. The result is
-therefore looked at only on dos.library 43 and later, where a refusal is an I/O error (except "packet not
-known"); before that it is ignored. (A code review suggested checking it everywhere; that broke every
-commit on FFS under 3.1, so it was not kept.)
+therefore ignored for FFS before V43 (a volume whose DosType, from `ACTION_DISK_INFO`, is `DOS\0` to
+`DOS\7` on dos.library 40) and checked everywhere else: a refusal is an I/O error (except "packet not
+known"). PFS3 and SFS reply properly when all is well, but not always when the disk fails under them;
+see `docs/durability.md`, which also covers the journal's deletion being flushed under
+`synchronous=EXTRA` (`os_sync_dir`).
 
 ## Known limits
 

@@ -449,8 +449,9 @@ needed.
   system. All five file systems accept it. On FFS up to V40 (OS 3.1) the
   packet returns before the data is written, so it is an ordering point
   and not a durability guarantee; this was fixed in V43. SFS journals
-  metadata only. Whether each file system really waits is for the crash
-  tests, and the durability of each is documented plainly.
+  metadata only. The crash tests found that PFS3 and SFS can report a flush
+  done when the disk failed under it, and that FFS 40 itself is not
+  crash-safe; `docs/durability.md` has the details.
 - **File size limit: 2 GB, and that is final on OS 3.x.** dos.library has
   no 64-bit file calls in any 3.x release, and PFS3's 64-bit packets
   exist only in its OS4 and MorphOS builds. The first draft's "64-bit
@@ -626,8 +627,18 @@ Done so far (design in `docs/interface.md`, `docs/locking.md`, `docs/stack.md`,
   against 962 KB static); its output matches the host shell's under volamos
   and on Kickstart 3.1.
 
-Still to do: crash tests with fault injection; the "opening" state for the
-lock table (Risks).
+- **Crash tests** (`tools/test-crash-on-amigaos.sh`, `docs/durability.md`):
+  power cuts at 13 points under a writer on FFS, PFS3 and SFS, on Kickstart 3.1.
+  No database was ever found inconsistent. Committed transactions are all kept on SFS with
+  `synchronous=EXTRA`, which needed the journal's deletion to be flushed (now done).
+  On PFS3 the commit in flight at the cut can be lost, because PFS3's flush
+  reports success when the disk failed under it (SFS's does the same in a
+  probe); these are to be reported upstream. FFS 40 is not crash-safe itself:
+  most cuts leave a volume its validator cannot repair. The flush reply is now
+  checked on every file system except FFS before V43, not only from dos.library 43.
+  Not yet run: PhxFS, and fstest.
+
+Still to do: the "opening" state for the lock table (Risks).
 
 **Phase 3 (2–3 weekends).** MicroPython module, ARexx host, the CI
 update job (proved by taking the next upstream release through it),

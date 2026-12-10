@@ -101,6 +101,16 @@ int os_sync(OsFile *f, int full){ return fsync(f->fd) ? OS_IO : OS_OK; }
 int os_close(OsFile *f){ close(f->fd); free(f->path); free(f); return OS_OK; }
 
 int os_delete(const char *zFull){ return unlink(zFull) ? classify(errno) : OS_OK; }
+int os_sync_dir(const char *zFull){
+  char dir[PATH_MAX]; char *slash; int fd, rc;
+  if( strlen(zFull) >= sizeof(dir) ) return OS_IO;
+  strcpy(dir, zFull);
+  if( (slash = strrchr(dir, '/'))!=0 ) *(slash==dir ? slash+1 : slash) = 0; else strcpy(dir, ".");
+  if( (fd = open(dir, O_RDONLY))<0 ) return OS_IO;
+  rc = fsync(fd);
+  close(fd);
+  return rc ? OS_IO : OS_OK;
+}
 int os_exists(const char *zFull, int *p){ struct stat st; *p = stat(zFull, &st) == 0; return OS_OK; }
 int os_writable(const char *zFull, int *p){ *p = access(zFull, W_OK) == 0; return OS_OK; }
 int os_fullpath(const char *zName, int nOut, char *zOut){

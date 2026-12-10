@@ -385,7 +385,11 @@ static int amiDelete(sqlite3_vfs *pVfs, const char *zPath, int syncDir){
   if( busy ) return SQLITE_IOERR_DELETE;
   osrc = os_delete(zPath);
   if( osrc == OS_NOENT ) return SQLITE_IOERR_DELETE_NOENT;
-  return osrc ? SQLITE_IOERR_DELETE : SQLITE_OK;
+  if( osrc ) return SQLITE_IOERR_DELETE;
+  /* Deleting the journal is what commits a transaction in DELETE mode; with synchronous=EXTRA SQLite
+  ** asks for that to be durable too. */
+  if( syncDir && os_sync_dir(zPath) ) return SQLITE_IOERR_DIR_FSYNC;
+  return SQLITE_OK;
 }
 
 static int amiAccess(sqlite3_vfs *pVfs, const char *zPath, int flags, int *pResOut){
