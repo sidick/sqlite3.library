@@ -10,9 +10,9 @@
 #            are), and the line says so.
 #   cut N    cuts the disk after N writes, resets, and lets the same program check the database. It
 #            passes if the database opens, passes integrity_check, its counter equals its rows, and
-#            every transaction the writer was told was committed is there, less at most the one in
-#            flight at the cut at FULL or on a liar. Failed commits are not judged here: after a
-#            cut, an honest file system makes them fail.
+#            every transaction the writer was told was committed is there, less at most the last one
+#            at FULL (any number on a liar, below). Failed commits are not judged here: after a cut,
+#            an honest file system makes them fail.
 # Settings:
 #   WORK     directory where research/phase0/fs-matrix.sh built fs.toml and fs.hdf (FFS0, PFS0, SFS0,
 #            all formatted; the machine is the one fs.toml describes); each run gets its own copy
@@ -31,9 +31,11 @@
 #            Copperline's copperhf.device, which reports failed writes (the ROM's scsi.device does not,
 #            docs/durability.md)
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
-#            (default: all three on ide, none on copperhf; docs/durability.md): a lost commit in flight
-#            is then the file system's (in truth the ROM driver's) rather than a failure.
-# Results counted as the file system's, not failures: that loss on a liar, and an FFS volume its
+#            (default: all three on ide, none on copperhf; docs/durability.md). On ide that is the ROM's
+#            scsi.device, which also reports writes done after the cut without sending them, so the
+#            writer can go on committing to a dead disk for a while: a loss of any number of commits
+#            is then the file system's (in truth the driver's) rather than a failure.
+# Results counted as the file system's, not failures: those losses on a liar, and an FFS volume its
 # validator cannot repair after the cut (the verdict underneath is shown with it), when the checker
 # finished (it turns off requesters, so a volume it cannot write to fails rather than blocks). A
 # run that does not finish fails: the guest halted (its clock no longer moves), the emulator exited,
@@ -44,6 +46,7 @@
 # is refused, not one that is skipped.
 : ${WORK:?directory with fs.toml and fs.hdf from research/phase0/fs-matrix.sh}
 : ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${TARGET:=ide}
+TARGET=$(echo "$TARGET" | tr A-Z a-z)
 case $TARGET in
   ide)      : ${LIARS=FFS0 PFS0 SFS0};;
   copperhf) : ${LIARS=};;
@@ -63,8 +66,9 @@ count(){ case $1 in ok*) pass=$((pass+1));; fs:*) fsfail=$((fsfail+1));; *) fail
 boot(){
   R=$WORK/crash/$TARGET-$SYNC-$2-$1; rm -rf $R; mkdir -p $R/libs
   cp build/amiga/sqlite3.library $R/libs/ && cp build/amiga/crash_test build/amiga/launcher $R/ && cp $WORK/fs.hdf $R/fs.hdf || exit 1
-  if [ $TARGET = copperhf ]; then
-    sed -e 's#^\[ide\]#[copperhf]#' -e "s#^master = .*#unit0 = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
+  if [ $TARGET = copperhf ]; then                       # fs.toml without its [ide] section, and the disk on copperhf
+    awk '/^\[/ { skip = ($0 ~ /^\[ide\][ \t]*$/) } !skip' $WORK/fs.toml > $R/fs.toml
+    printf '[copperhf]\nunit0 = "%s"\n' "$R/fs.hdf" >> $R/fs.toml
   else
     sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
   fi
@@ -153,15 +157,16 @@ for fs in $FS; do
     elif [ "$ncommit" -lt 5 ]; then verdict="CONTROL FAILED: only $ncommit commits by 20 seconds after power-on"
     elif [ "$LEVEL" = 2 ]; then verdict="ok (no flush of the journal's deletion to check at FULL)"
     else verdict="ok"; fi
-    printf '%-5s %-5s control, no fault: %d commits, %d failed => %s\n' $SYNC $fs $ncommit $nfailed "$verdict"
+    printf '%-8s %-5s %-5s control, no fault: %d commits, %d failed => %s\n' $TARGET $SYNC $fs $ncommit $nfailed "$verdict"
   else
-    verdict="copperline did not start (see $R/err.txt)"; echo "$SYNC $fs control: $verdict"
+    verdict="copperline did not start (see $R/err.txt)"; echo "$TARGET $SYNC $fs control: $verdict"
   fi
   count "$verdict"
 
   for n in $CUTS; do
-    boot $n $fs || { echo "$SYNC $fs cut after $n writes: copperline did not start (see $R/err.txt)"; count fail; continue; }
-    ctl disk.fault.set "{\"target\":$DISK,\"seed\":$n,\"id\":\"crash\",\"policy\":{\"on_clear\":\"drop\",\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$n},\"action\":\"cut\"}]}}" > /dev/null
+    boot $n $fs || { echo "$TARGET $SYNC $fs cut after $n writes: copperline did not start (see $R/err.txt)"; count fail; continue; }
+    ctl disk.fault.set "{\"target\":$DISK,\"seed\":$n,\"id\":\"crash\",\"policy\":{\"on_clear\":\"drop\",\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$n},\"action\":\"cut\"}]}}" \
+      | grep -q '"result"' || { echo "$TARGET $SYNC $fs cut after $n writes: the fault could not be set on $TARGET (see $R/err.txt)"; stop; count fail; continue; }
     # run until the cut has happened
     t=0; cut=no; halted=; chalted=; after=
     while [ $t -lt 900 ]; do
@@ -190,8 +195,8 @@ for fs in $FS; do
     committed=$(grep '^committed' $R/write.log 2>/dev/null | tail -1 | cut -d' ' -f2)
     line=$(grep '^check:' $R/check.log 2>/dev/null)
     # Counter and rows -1: the tables are not there (the setup had not committed). "integrity none":
-    # no database file, right only if nothing was committed. At most one loss is allowed, the commit
-    # in flight at the cut, at FULL or on a liar (both are that same commit, so never two).
+    # no database file, right only if nothing was committed. At FULL the last commit may be rolled
+    # back; on a liar any number may be missing (see LIARS); otherwise none.
     setupline
     verdict=$(echo "$line" | awk -v c=${committed:-0} -v full=$([ "$LEVEL" = 2 ] && echo 1 || echo 0) -v liar=$liar '{
       ic=$3; sub(";","",ic); n=$5+0; rows=$7+0; last=$9+0; c+=0;
@@ -199,9 +204,9 @@ for fs in $FS; do
       if (ic=="none") { if (c==0) print "ok (no database, and nothing was committed)"; else print "MISSING"; exit }
       if (ic!="ok") print "CORRUPT"; else if (n!=rows) print "INCONSISTENT"
       else if (rows!=last) print "GAP";
-      else if (last<c-1 || (last<c && !full && !liar)) print "LOST " c-last;
-      else if (last<c && full) print "ok (the last commit rolled back, as FULL allows)";
-      else if (last<c) print "fs: lost the commit in flight (its flush said done)";
+      else if (last==c-1 && full) print "ok (the last commit rolled back, as FULL allows)";
+      else if (last<c && liar) print "fs: lost " c-last " reported committed (writes reported done that failed)";
+      else if (last<c) print "LOST " c-last;
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK (see $(seeing))"
     if [ -n "$halted" ]; then
@@ -222,9 +227,9 @@ for fs in $FS; do
     fi
     [ -n "$after" ] && verdict="WRITER'S RUN DID NOT FINISH after the cut: $after (see $(seeing)); $verdict"
     [ -n "$BADLEVEL" ] && verdict="$BADLEVEL; $verdict"   # last, so nothing relabels it; SYNC is checked above
-    printf '%-5s %-5s cut after %4d writes: last committed %4s; %s => %s\n' $SYNC $fs $n "${committed:--}" "${line#check: }" "$verdict"
+    printf '%-8s %-5s %-5s cut after %4d writes: last committed %4s; %s => %s\n' $TARGET $SYNC $fs $n "${committed:--}" "${line#check: }" "$verdict"
     count "$verdict"
   done
 done
-echo "$SYNC: $pass passed, $fsfail the file system's, $fail failed"
+echo "$TARGET $SYNC: $pass passed, $fsfail the file system's, $fail failed"
 [ $fail -eq 0 ]

@@ -33,32 +33,30 @@ writes. There a lost commit fails the run; on IDE it is counted as the file syst
 
 ## Results (Kickstart 3.1, SQLite's default rollback journal)
 
-On the IDE disk, through the ROM's `scsi.device`:
+The same disk (PFS3 19.2) and the same build of the library, 13 cuts each, through the ROM's
+`scsi.device` on the A1200's IDE, and through `copperhf.device`, which reports failed writes:
 
-| File system | Database consistent after the cut | Committed transactions kept |
-|---|---|---|
-| SFS 1.279 | 13 of 13 | the commit in flight at the cut was lost in 0 to 2 of 13 with `EXTRA`, 4 to 5 of 13 with `FULL` |
-| PFS3 (pfs3aio) | 13 of 13 | the commit in flight at the cut was lost in 4 to 5 of 13 with `EXTRA`, 7 of 13 with `FULL` |
-| FFS 40 (ROM) | when the volume survives | the volume itself is damaged in most runs (below) |
+| File system | `EXTRA`, ROM `scsi.device` | `EXTRA`, `copperhf.device` | `FULL`, ROM `scsi.device` | `FULL`, `copperhf.device` |
+|---|---|---|---|---|
+| SFS 1.279 | 1 reported commit lost in 11 | none lost | last rolled back in 10, 2 lost in 3 | last rolled back in 7 |
+| PFS3 (pfs3aio) | 1 lost in 4 | none lost | last rolled back in 6 | last rolled back in 6 |
+| FFS 40 (ROM) | volume damaged in most runs (below) | the same | the same | the same |
 
-Never more than the one commit in flight was lost. The ranges are over builds of the library: a
-change in its code moves where in a commit each cut lands.
+Every SFS and PFS3 database was consistent after every cut. Under `FULL` the last commit may be rolled
+back after a cut on any device ("What the library does" below); only the other losses are a commit
+reported and then missing. All of those were behind the ROM's `scsi.device`. Behind `copperhf.device`,
+SFS and PFS3 with `EXTRA` kept every transaction reported committed. On FFS the volume validated in 5
+of the 26 `copperhf.device` runs (3 `EXTRA`, 2 `FULL`), and none of those lost a reported commit.
 
-The same disk on `copperhf.device`, which reports failed writes (PFS3 19.2, one build of the library):
-
-| File system | Database consistent after the cut | Committed transactions kept, `EXTRA` | `FULL` |
-|---|---|---|---|
-| SFS 1.279 | 13 of 13 | 13 of 13 | the last commit rolled back in 7 of 13, as `FULL` allows |
-| PFS3 (pfs3aio) | 13 of 13 | 13 of 13 | the last commit rolled back in 6 of 13, as `FULL` allows |
-| FFS 40 (ROM) | when the volume survives | in every run where it did (5 of 26) | |
-
-With a driver that reports failed writes, `synchronous=EXTRA` on SFS or PFS3 lost no transaction
-reported committed. (One SFS run's emulator was killed from outside after its check had passed; it
-passed again when rerun.) FFS's volume damage is its own and the same on either driver.
+How many commits are lost behind the ROM's driver varies with the build of the library, since a change
+in its code moves where in a commit each cut lands: earlier builds lost PFS3's last commit in 4 to 5 of
+13 with `EXTRA` and SFS's in 0 to 2, never more than one. (One SFS `copperhf.device` run's emulator
+was killed from outside after its check had passed; it passed again when rerun.)
 
 **SQLite has not been found at fault in any run.** Every database that could be read was consistent.
-Every loss happened where SQLite was told that data was on the disk when it was not: by FFS's flush, and
-for PFS3 and SFS by the ROM's `scsi.device`, which reports failed writes as done (below).
+Every reported commit that went missing, apart from the one `FULL` allows, did so where SQLite was told
+that data was on the disk when it was not: by FFS's flush, and for PFS3 and SFS by the ROM's
+`scsi.device`, which reports failed writes as done (below).
 
 ### FFS
 
@@ -92,13 +90,13 @@ stop at the failed write with their own Retry/Cancel requester, and the flush is
 
 SQLite trusts the flush. That is all a program can do: its commit is durable only if the flush
 before it was. So on these drivers, the transaction being committed at the moment of the cut can be
-reported committed and then be missing after the reboot. The database is still consistent, and only
-that one transaction is lost. Whether it is lost depends on where in the commit the cut lands, which is
-why the counts vary between runs of different builds. On `copperhf.device`, which reports them, no such
-loss happened (the tables above).
+reported committed and then be missing after the reboot. More can go: after the cut the driver reports
+every write done without sending it to the drive, so a program can go on committing to a dead disk
+for a while (in the `FULL` runs above, SFS lost two). The database is
+still consistent. On `copperhf.device`, which reports the failed writes, no such loss happened.
 
-Why PFS3 lost more of these than SFS was not looked into. Not ours to fix, nor the file systems': see
-"To report upstream" below.
+Why the two file systems lose different numbers was not looked into. Not ours to fix, nor the file
+systems': see "To report upstream" below.
 
 ## What the library does
 
@@ -109,8 +107,9 @@ Why PFS3 lost more of these than SFS was not looked into. Not ours to fix, nor t
   the journal is what commits a transaction. With `EXTRA`, SQLite asks for that deletion to be made
   durable, and the library sends the file system holding the journal an `ACTION_FLUSH` after deleting
   it (`os_sync_dir`). With `FULL`, the default, the last transaction can be rolled back after a power
-  cut even on a file system that flushes honestly. Here `EXTRA` lowered the losses (PFS3 from 7 to 4 or 5
-  of 13, SFS from 4 or 5 to 0 to 2); the rest come from writes the device reported done that had failed.
+  cut even on a file system that flushes honestly. On `copperhf.device`, `EXTRA` took that from 6 or 7
+  of 13 to none; behind the ROM's `scsi.device` the losses that remain come from writes it reported
+  done that had failed.
 
 For a program that must lose as little as possible: use `PRAGMA synchronous=EXTRA`, and keep the
 database on SFS or PFS3, not FFS. Behind the ROM's `scsi.device` none of the three can promise that a
@@ -118,16 +117,16 @@ transaction reported committed survives a power cut at that moment; SFS and PFS3
 consistent database. Behind a driver that reports failed writes (here `copperhf.device`), SFS and PFS3
 with `EXTRA` kept every transaction reported committed.
 
-On IDE, because every file system tested may lose that one commit, the cut runs there cannot tell a
-write wrongly reported done from the library forgetting to flush. On `copperhf.device` they can: a
-lost commit fails the run, and with `EXTRA` none was lost on SFS or PFS3. Two other checks cover the
-library too: on the host, `test_dir_sync` in
-`test/vfs_test.c` checks that the VFS asks for the flush under `EXTRA`; on Kickstart, the crash script's
-control run (the same writer, no fault, 20 seconds) must commit with none failing, and under `EXTRA` a
-journal directory that cannot be locked, or a flush the file system refuses where its reply is believed
-(`docs/locking.md`, Sync), fails every commit there. Whether a flush that was sent and not refused
-reaches the disk is the file system's answer, which is what the cut runs measure. The counts above,
-`EXTRA` against `FULL`, agree.
+Behind the ROM's `scsi.device` every file system tested can lose reported commits, so the cut runs
+there cannot tell a write wrongly reported done from the library forgetting to flush, and count those
+losses as the file system's. On `copperhf.device` they can: a lost commit fails the run, and with
+`EXTRA` none was lost on SFS or PFS3. Two other checks cover the library too: on the host,
+`test_dir_sync` in `test/vfs_test.c` checks that the VFS asks for the flush under `EXTRA`; on
+Kickstart, the crash script's control run (the same writer, no fault, 20 seconds) must commit with none
+failing, and under `EXTRA` a journal directory that cannot be locked, or a flush the file system
+refuses where its reply is believed (`docs/locking.md`, Sync), fails every commit there. Whether a
+flush that was sent and not refused reaches the disk is the file system's answer, which is what the cut
+runs measure. The counts above, `EXTRA` against `FULL`, agree.
 
 ## To report upstream
 
