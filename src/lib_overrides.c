@@ -37,12 +37,14 @@ int amilib_sqlite3_db_vconfig(sqlite3 *db, int op, va_list ap)
     case SQLITE_DBCONFIG_REVERSE_SCANORDER:
     case SQLITE_DBCONFIG_ENABLE_ATTACH_CREATE:
     case SQLITE_DBCONFIG_ENABLE_ATTACH_WRITE:
+    case SQLITE_DBCONFIG_FP_DIGITS:           /* a no-op since 3.55.0, still (int, int *) */
     case SQLITE_DBCONFIG_VDBE_TRACE:
     case SQLITE_DBCONFIG_ENABLE_COMMENTS: {   /* an int and an int * for the result */
       int v = va_arg(ap, int);
       int *pRes = va_arg(ap, int *);
       return sqlite3_db_config(db, op, v, pRes);
     }
+    case SQLITE_DBCONFIG_MAINDBNAME:          /* refused on purpose, see above */
     default:
       return SQLITE_MISUSE;
   }

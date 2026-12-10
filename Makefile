@@ -86,12 +86,12 @@ $(B)/sqlite3-ours: $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c 
 TOOLCHAIN ?= /opt/m68k-amigaos-gcc-16.2
 GEN     = build/gen
 GENIF   = python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interface/entries.txt \
-          --excluded interface/excluded.txt --sfd interface/sqlite3.sfd --defined build/amiga/defined.txt
+          --excluded interface/excluded.txt --sfd interface/sqlite3.sfd --defined interface/defined.txt
 VFSOBJS = test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c
 
 .PHONY: test-abi check-interface
 gen: $(GEN)/.stamp
-$(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py build/amiga/defined.txt
+$(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py interface/defined.txt
 	$(GENIF) --out $(GEN)
 	@touch $@
 
@@ -104,16 +104,28 @@ $(B)/abi_lowered: gen test/abi_client.c test/abi_host_init.c src/lib_overrides.c
 	$(CC) -I$(GEN) $(CFLAGS) -DSQLITE3_HOST_ABI -c -o $(B)/abi_client_lowered.o test/abi_client.c
 	$(CC) $(CFLAGS) -o $@ $(B)/abi_client_lowered.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
 
-test-abi: $(B)/abi_ref $(B)/abi_lowered
+$(B)/abi_policy: gen test/abi_policy.c test/abi_host_init.c src/lib_overrides.c $(B)/lib_entries.o $(B)/sqlite3.o $(VFSOBJS)
+	$(CC) -I$(GEN) $(CFLAGS) -DSQLITE3_HOST_ABI -c -o $(B)/abi_policy.o test/abi_policy.c
+	$(CC) $(CFLAGS) -o $@ $(B)/abi_policy.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
+
+test-abi: $(B)/abi_ref $(B)/abi_lowered $(B)/abi_policy
+	$(B)/abi_policy
+	@printf '#include "sqlite3.h"\nvoid f(void){ sqlite3_auto_extension(0); }\n' > $(B)/neg.c
+	@if $(CC) -I$(GEN) -Isrc -DSQLITE3_HOST_ABI -Werror=implicit-function-declaration -fsyntax-only $(B)/neg.c 2>/dev/null; then \
+	  echo "abi: a function that is not a vector is still declared in the client header"; exit 1; \
+	else echo "abi: functions that are not vectors are not declared"; fi
 	$(B)/abi_ref > $(B)/abi_ref.out
 	$(B)/abi_lowered > $(B)/abi_lowered.out
 	diff $(B)/abi_ref.out $(B)/abi_lowered.out && echo "abi: transcripts identical ($$(wc -l < $(B)/abi_ref.out) lines)"
 	@grep -q '^done' $(B)/abi_ref.out
 
 # The committed SFD is the contract: it must be what the generator makes today.
-check-interface:
-	$(GENIF) --out $(GEN)
-	@test -z "$$(git status --porcelain interface/)" || { echo "interface/ differs from what is committed:"; git status --short interface/; exit 1; }
+check-interface: gen
+	python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interface/entries.txt --excluded interface/excluded.txt \
+	  --sfd $(GEN)/check.sfd --defined interface/defined.txt
+	diff -u interface/sqlite3.sfd $(GEN)/check.sfd && echo "interface: the SFD is what the lists generate"
+	@for n in $$(grep -o 'SQLITE_DBCONFIG_[A-Z0-9_]*' $(SQLITE)/sqlite3.h | sort -u | grep -v '_MAX$$'); do \
+	  grep -q $$n src/lib_overrides.c || { echo "interface: $$n is not handled in src/lib_overrides.c (add it, or refuse it there on purpose)"; exit 1; }; done
 
 # The compiler-specific files come from the SFD with the toolchain's sfdc. The
 # client header is compiled for the 68k to prove the inline stubs accept it.
@@ -131,9 +143,12 @@ test-abi-68k: gen gen-sfdc
 	  -c -o $(B)/abi_client_68k.o test/abi_client.c
 	@echo "abi: the client compiles against the generated header with the sfdc inline stubs"
 
-# The functions this build really contains, from the 68k object: the generator exports those.
-build/amiga/defined.txt: build/amiga/sqlite3.o
-	$(TOOLCHAIN)/bin/m68k-amigaos-nm --defined-only $< | awk '$$2~/[TDBR]/{print $$3}' | sed 's/^_//' | sort > $@
+# interface/defined.txt is the list of functions the 68k sqlite3.o really contains (the
+# generator exports those). It is committed so the host tests need no cross toolchain;
+# check-defined proves it still matches the object.
 build/amiga/sqlite3.o: FORCE
 	@$(MAKE) -s -f Makefile.amiga build/amiga/sqlite3.o
 FORCE:
+.PHONY: check-defined
+check-defined: build/amiga/sqlite3.o
+	$(TOOLCHAIN)/bin/m68k-amigaos-nm --defined-only $< | awk '$$2~/[TDBR]/{print $$3}' | sed 's/^_//' | sort | diff - interface/defined.txt && echo "defined.txt matches the 68k object"

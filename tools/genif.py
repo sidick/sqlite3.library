@@ -202,12 +202,18 @@ def is_wide(ctype):
 
 
 def check_by_value(f):
+    """Every by-value parameter must be a type whose size and register class we know.
+    An unknown typedef could be a structure, or a pointer that belongs in an address
+    register; either would put a wrong, permanent entry in the SFD."""
     for p in f.params:
         if p.fnptr or "*" in p.ctype:
             continue
-        bt = base_type(p.ctype)
-        if bt.startswith("sqlite3_") and bt not in LOWER64 and bt != "sqlite3_filename":
-            sys.exit("genif: %s takes %s by value; the boundary has no structures" % (f.name, bt))
+        toks = set(re.findall(r"\w+", p.ctype)) - {"const", "volatile"}
+        known = BUILTIN | LOWER64 | POINTER_TYPEDEFS | {"va_list"}
+        if not toks <= known:
+            sys.exit("genif: %s takes %s by value; add it to POINTER_TYPEDEFS or LOWER64 if it is "
+                     "a pointer or a 64-bit integer, otherwise the boundary cannot carry it"
+                     % (f.name, p.ctype))
 
 
 class Entry:
@@ -303,6 +309,13 @@ def main():
     sibling = {v: k for k, v in VARARGS_FORM.items()}
 
     bad = False
+    for n in manifest:
+        if n in excluded or n.rsplit("_hl", 1)[0] in excluded:
+            print("genif: %s is in both entries.txt and excluded.txt" % n, file=sys.stderr)
+            bad = True
+        if defined is not None and n in entry_of and entry_of[n].f.name not in defined:
+            print("genif: warning: %s is a frozen vector but this build does not compile it in; "
+                  "the library will not link until it is provided" % n, file=sys.stderr)
     for n in manifest:
         if n not in entry_of:
             print("genif: manifest entry %s is not in the header" % n, file=sys.stderr)
