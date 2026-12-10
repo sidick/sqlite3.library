@@ -27,8 +27,10 @@
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
 #            (default: all three; docs/durability.md): a lost commit in flight is the file system's.
 # Results counted as the file system's, not failures: that loss on a liar, and an FFS volume its
-# validator cannot repair after the cut, unless the machine stopped (the verdict underneath is shown
-# with it). A machine that stops, writer's or checker's, fails the run. So the cut runs
+# validator cannot repair after the cut (the verdict underneath is shown with it), when the checker
+# finished (it turns off requesters, so a volume it cannot write to fails rather than blocks). A
+# machine that stops before the cut, or while checking, fails the run; after the cut the disk is
+# gone, so what the guest does then is noted and the machine is reset and checked as usual. So the cut runs
 # cannot see a flush that was sent but lost; that SQLite asks for it is checked on the host
 # (test_dir_sync in test/vfs_test.c); the control run catches a journal flush that cannot be sent or
 # is refused, not one that is skipped.
@@ -59,20 +61,21 @@ stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
 # a screenshot of the machine as it is, if the emulator is still running; "see ..." words for a verdict
 shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null 2>> $R/err.txt; }
 # runto T: run the machine to T emulated seconds. Stops on the way (the program's load) end a
-# run_until early, so it is asked again; NOW is where it got to, and the result is false if the
-# machine would not get there, and STOP says why: "the guest halted" or "the emulator exited".
-# copperline-ctl prints each message as one line of JSON; the reply is the one with "result".
-NOW=0
+# run_until early, so it is asked again. False if the machine would not get there, with STOPPED
+# saying why and where. copperline-ctl prints each message as one line of JSON; the reply is the
+# one with "result".
 runto(){
-  k=0
+  k=0; now=
   while [ $k -lt 10 ]; do
     r=$(ctl run_until "{\"seconds\":$1}" | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
-    [ -n "$r" ] && NOW=$r
-    awk -v a="$NOW" -v b=$1 'BEGIN { exit !(a + 0 >= b - 0.05) }' && return 0
-    kill -0 $pid 2>/dev/null || { STOP="the emulator exited"; return 1; }
+    [ -n "$r" ] && now=$r
+    [ -n "$now" ] && awk -v a="$now" -v b=$1 'BEGIN { exit !(a + 0 >= b - 0.05) }' && return 0
+    kill -0 $pid 2>/dev/null || { STOPPED="the emulator exited, at ${now:-?} seconds"; return 1; }
     k=$((k+1))
   done
-  STOP="the guest halted"; return 1
+  if [ -n "$now" ]; then STOPPED="the guest halted at $now seconds"
+  else STOPPED="no reply from the emulator that gave a time"; fi
+  return 1
 }
 seeing(){ [ -f $R/end.png ] && echo "$R/end.png and $R/err.txt" || echo "$R/err.txt"; }
 # the writer's setup line: SETUP its result code, LEVEL the synchronous level it had (0 OFF, 1 NORMAL,
@@ -91,13 +94,13 @@ for fs in $FS; do
 
   # The control run: the library's commits must work on this file system.
   if boot control $fs; then
-    NOW=0; stopped=0; runto 20 || { stopped=1; shot; }
+    stopped=0; runto 20 || { stopped=1; shot; }
     stop
     setupline
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
     nfailed=$(grep -c '^failed' $R/write.log 2>/dev/null); nfailed=${nfailed:-0}
     if [ $stopped = 1 ]; then
-      verdict="CONTROL RUN STOPPED: $STOP at $NOW seconds (see $(seeing))"
+      verdict="CONTROL RUN STOPPED: $STOPPED (see $(seeing))"
     elif [ "$SETUP" != 0 ]; then verdict="CONTROL FAILED: setup ${SETUP:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
     elif [ -n "$BADLEVEL" ]; then verdict="CONTROL FAILED: $BADLEVEL"
     elif [ "$nfailed" -gt 0 ]; then verdict="CONTROL FAILED: $nfailed commits failed ($(grep -m1 '^failed' $R/write.log))"
@@ -114,19 +117,24 @@ for fs in $FS; do
     boot $n $fs || { echo "$SYNC $fs cut after $n writes: copperline did not start (see $R/err.txt)"; count fail; continue; }
     ctl disk.fault.set "{\"target\":$IDE,\"seed\":$n,\"id\":\"crash\",\"policy\":{\"on_clear\":\"drop\",\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$n},\"action\":\"cut\"}]}}" > /dev/null
     # run until the cut has happened
-    t=0; NOW=0; cut=no; halted=; chalted=
+    t=0; cut=no; halted=; chalted=; after=
     while [ $t -lt 900 ]; do
-      t=$((t+5)); runto $t || { halted="$STOP at $NOW seconds"; shot; break; }
+      t=$((t+5)); runto $t || { halted=$STOPPED; break; }
       ctl disk.fault.stats "{\"target\":$IDE}" | grep -q '"cut": *true' && { cut=yes; break; }
     done
-    [ -z "$halted" ] && { t=$((t+3)); runto $t || { halted="$STOP at $NOW seconds"; shot; }; }   # a little longer
+    [ -z "$halted" ] && { t=$((t+3)); runto $t || halted=$STOPPED; }   # a little longer
     ctl disk.fault.stats "{\"target\":$IDE}" > $R/stats.json 2>&1
-    grep -q '"cut": *true' $R/stats.json && cut=yes      # a halt may have come with the cut, or after it
+    if grep -q '"cut": *true' $R/stats.json; then cut=yes
+    elif ! kill -0 $pid 2>/dev/null; then cut=unknown; fi
+    # After the cut the disk is gone and the guest may well stop; that says nothing about the
+    # database, so if the emulator is still there it is reset and the checker runs.
+    if [ -n "$halted" ] && [ $cut = yes ] && kill -0 $pid 2>/dev/null; then after=$halted; halted=; fi
+    [ -n "$halted" ] && shot
     if [ -z "$halted" ]; then                            # the power comes back, and the checker runs
       ctl disk.fault.clear "{\"target\":$IDE}" > /dev/null
       ctl machine.reset '{"kind":"cold"}' > /dev/null
       while [ $t -lt 1800 ] && ! grep -q '^check:' $R/check.log 2>/dev/null; do
-        t=$((t+5)); runto $t || { chalted="$STOP at $NOW seconds"; break; }
+        t=$((t+5)); runto $t || { chalted=$STOPPED; break; }
       done
       grep -q '^check:' $R/check.log 2>/dev/null || shot
     fi
@@ -148,7 +156,9 @@ for fs in $FS; do
       else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK (see $(seeing))"
-    if [ -n "$halted" ]; then verdict="WRITER'S MACHINE STOPPED: $halted, $([ $cut = yes ] && echo after || echo before) the cut (see $(seeing)); $verdict"
+    if [ -n "$halted" ]; then
+      case $cut in yes) when="after";; no) when="before";; *) when="(unknown whether before or after)";; esac
+      verdict="WRITER'S MACHINE STOPPED: $halted, $when the cut (see $(seeing)); $verdict"
     elif [ -n "$chalted" ]; then verdict="CHECKER'S MACHINE STOPPED: $chalted (see $(seeing)); $verdict"
     elif [ $cut = no ]; then
       if [ -z "$SETUP" ]; then verdict="NO CUT (the writer never set up: $(head -1 $R/write.log 2>/dev/null || echo no log)); $verdict"
@@ -158,10 +168,11 @@ for fs in $FS; do
     fi
     err=$(grep '^error:' $R/check.log 2>/dev/null); [ -n "$err" ] && verdict="$verdict; $err"
     if grep -q '^volume: validating' $R/check.log 2>/dev/null; then
-      # FFS could not repair its volume: the file system's, unless the machine stopped (a crash)
-      if [ $cut = yes ] && [ -z "$halted$chalted" ]; then verdict="fs: volume not validated (underneath: $verdict)"
+      # FFS could not repair its volume: the file system's, if the checker finished
+      if [ $cut = yes ] && [ -n "$line" ]; then verdict="fs: volume not validated (underneath: $verdict)"
       else verdict="$verdict; volume not validated"; fi
     fi
+    [ -n "$after" ] && verdict="$verdict (the guest stopped after the cut: $after)"
     [ -n "$BADLEVEL" ] && verdict="$BADLEVEL; $verdict"   # last, so nothing relabels it; SYNC is checked above
     printf '%-5s %-5s cut after %4d writes: last committed %4s; %s => %s\n' $SYNC $fs $n "${committed:--}" "${line#check: }" "$verdict"
     count "$verdict"
