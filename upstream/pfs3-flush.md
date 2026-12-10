@@ -1,6 +1,9 @@
 # PFS3 (pfs3aio): ACTION_FLUSH reports success although device writes made during it failed
 
-Status: **draft, not filed.** See "Before filing" at the end.
+Status: **superseded, not to be filed.** The write errors were lost in the ROM's `scsi.device`, not
+here: see `upstream/scsi-device-write-errors.md`. On a device that reports them (`copperhf.device`),
+PFS3 (19.2 and 26.0) stops at the failed write with its own Retry/Cancel requester and never reports the flush done.
+The text below is kept as it was written.
 
 ## Summary
 

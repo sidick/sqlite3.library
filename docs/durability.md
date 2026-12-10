@@ -38,7 +38,8 @@ Never more than the one commit in flight was lost. The ranges are over builds of
 change in its code moves where in a commit each cut lands.
 
 **SQLite has not been found at fault in any run.** Every database that could be read was consistent.
-Every loss happened where the file system told SQLite that data was on the disk when it was not.
+Every loss happened where SQLite was told that data was on the disk when it was not: by FFS's flush, and
+for PFS3 and SFS by the ROM's `scsi.device`, which reports failed writes as done (below).
 
 ### FFS
 
@@ -53,24 +54,28 @@ This is FFS, not SQLite. Do not keep a database you care about on FFS under 3.1.
 
 ### PFS3 and SFS: a flush that says "done" when the disk failed
 
-A small probe makes this visible: write 2 KB, send `ACTION_FLUSH`, close, repeat, with the disk cut
-partway through.
+A small probe makes this visible: write 2 KB, send `ACTION_FLUSH`, close, repeat, with the disk failing
+or cut partway through. On the A1200's IDE, PFS3 and SFS both reported the flush done although device
+writes made during it had failed.
 
-- **PFS3:** a flush whose device writes failed still returned success. The handler then put up its
-  own error requester and waited there (the program's own requester setting doesn't govern the
-  handler's).
-- **SFS:** from the cut on, every write, flush and close returned success. With device writes failing
-  instead of cut (`upstream/run-flushprobe.sh` with `MODE=error`, where failed requests are counted), SFS can be seen to keep
-  sending writes, every one failing, while still reporting success.
+**The file systems are not at fault: the ROM's `scsi.device` is.** Writing to the device directly
+(`upstream/devprobe.c`) shows that a `CMD_WRITE` the drive fails comes back with `io_Error` 0, on the
+A1200's IDE with `scsi.device` 37.64 (3.0), 40.12 (3.1) and 47.4 (3.2), and on the A3000's SCSI with
+40.12. A failed read is reported, and on the A3000 so is the same failed write sent as `HD_SCSICMD`: the
+drive's error arrives and `CMD_WRITE` discards it. A file system using `CMD_WRITE` on these drivers
+cannot know that a write failed. On a device that does report the error (Copperline's `copperhf.device`),
+PFS3 (19.2 and 26.0) and SFS both stop at the failed write with their own Retry/Cancel requester, and
+the flush is never reported done.
 
 SQLite trusts the flush. That is all a program can do: its commit is durable only if the flush
-before it was. So on both, the transaction being committed at the moment of the cut can be reported
-committed and then be missing after the reboot. The database is still consistent, and only that one
-transaction is lost. Whether it is lost depends on where in the commit the cut lands, which is why the
-counts vary between runs of different builds. With a file system that told the truth, the commit
-would fail instead of being reported.
+before it was. So on these drivers, the transaction being committed at the moment of the cut can be
+reported committed and then be missing after the reboot. The database is still consistent, and only
+that one transaction is lost. Whether it is lost depends on where in the commit the cut lands, which is
+why the counts vary between runs of different builds. If the device reported the failed writes, the
+commit would fail instead of being reported.
 
-Both are file-system bugs, to be reported upstream (see "To report upstream" below).
+The difference between PFS3 and SFS in the table is how each orders its writes, not how honestly it
+flushes. Not ours to fix, nor the file systems': see "To report upstream" below.
 
 ## What the library does
 
@@ -82,14 +87,14 @@ Both are file-system bugs, to be reported upstream (see "To report upstream" bel
   durable, and the library sends the file system holding the journal an `ACTION_FLUSH` after deleting
   it (`os_sync_dir`). With `FULL`, the default, the last transaction can be rolled back after a power
   cut even on a file system that flushes honestly. Here `EXTRA` lowered the losses (PFS3 from 7 to 4 or 5
-  of 13, SFS from 4 or 5 to 0 to 2); the rest are the file systems' lying flushes.
+  of 13, SFS from 4 or 5 to 0 to 2); the rest come from writes the device reported done that had failed.
 
 For a program that must lose as little as possible: use `PRAGMA synchronous=EXTRA`, and keep the
 database on SFS or PFS3, not FFS. On Kickstart 3.1 none of the three can promise that a transaction
 reported committed survives a power cut at that moment; SFS and PFS3 do promise a consistent database.
 
-Because every file system tested may lose that one commit, the cut runs cannot tell a lying flush from
-the library forgetting to flush. Two other checks cover the library: on the host, `test_dir_sync` in
+Because every file system tested may lose that one commit, the cut runs cannot tell a write wrongly
+reported done from the library forgetting to flush. Two other checks cover the library: on the host, `test_dir_sync` in
 `test/vfs_test.c` checks that the VFS asks for the flush under `EXTRA`; on Kickstart, the crash script's
 control run (the same writer, no fault, 20 seconds) must commit with none failing, and under `EXTRA` a
 journal directory that cannot be locked, or a flush the file system refuses where its reply is believed
@@ -102,7 +107,9 @@ reaches the disk is the file system's answer, which is what the cut runs measure
 These are not ours to fix (the project does not patch other people's code). The write-ups, with a
 probe and a script that reproduce them, are in `upstream/`:
 
-- **PFS3 (pfs3aio 19.2):** `upstream/pfs3-flush.md`
-- **SFS 1.279:** `upstream/sfs-flush.md`
+- **The ROM's `scsi.device` (37.64, 40.12, 47.4):** a failed `CMD_WRITE` is reported as done:
+  `upstream/scsi-device-write-errors.md`. This is what made PFS3's and SFS's flushes look dishonest.
+- **PFS3 and SFS:** the drafts `upstream/pfs3-flush.md` and `upstream/sfs-flush.md` blamed them; both
+  are superseded by the above and not to be filed.
 - **FFS 40:** known and long fixed (V43): the flush does not wait, and a cut mid-write can leave a
   volume the validator cannot repair.

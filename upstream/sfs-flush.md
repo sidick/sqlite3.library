@@ -1,6 +1,9 @@
 # SFS: writes, flushes and closes report success while every device write fails
 
-Status: **draft, not filed.** See "Before filing" at the end.
+Status: **superseded, not to be filed.** The write errors were lost in the ROM's `scsi.device`, not
+here: see `upstream/scsi-device-write-errors.md`. On a device that reports them (`copperhf.device`),
+SFS stops at the failed write with its own Retry/Cancel requester and never reports the flush done.
+The text below is kept as it was written.
 
 ## Summary
 

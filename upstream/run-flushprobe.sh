@@ -9,12 +9,18 @@
 #          error: every write after the first CUT fails with "not ready" and is counted, which shows
 #          whether the file system still sends writes to the disk
 #   OUT    where each run's files go (default $WORK/flushprobe)
+#   TARGET ide (default): the A1200's IDE through the ROM's scsi.device; or copperhf: the same disk on
+#          Copperline's copperhf.device. The ROM's scsi.device returns success for a CMD_WRITE the disk
+#          failed (upstream/devprobe.c), so only on copperhf does a file system see its writes fail
 : ${WORK:?directory where research/phase0/fs-matrix.sh built fs.hdf and fs.toml} ${FS:=PFS0 SFS0} ${CUT:=30}
-: ${MODE:=cut} ${OUT:=$WORK/flushprobe} ${TOOLCHAIN:=/opt/m68k-amigaos-gcc-16.2}
+: ${MODE:=cut} ${OUT:=$WORK/flushprobe} ${TOOLCHAIN:=/opt/m68k-amigaos-gcc-16.2} ${TARGET:=ide}
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
 make -f Makefile.amiga build/amiga/launcher > /dev/null || exit 1
 mkdir -p "$OUT" && "$TOOLCHAIN/bin/m68k-amigaos-gcc" -Os -m68020-60 -noixemul -Wall -o "$OUT/flushprobe" upstream/flushprobe.c || exit 1
-IDE='{"kind":"ide","unit":0}'
+case $TARGET in
+  ide|copperhf) IDE="{\"kind\":\"$TARGET\",\"unit\":0}";;
+  *)            echo "TARGET=$TARGET: ide or copperhf"; exit 1;;
+esac
 counts(){ tr -d '\n ' | grep -o '"\(cut\|requests\|reads\|writes\|flushes\|errored\)":[a-z0-9]*' | tr '\n' ' '; }
 case $MODE in
   error) action='"action":"error","code":"not_ready"';;
@@ -25,7 +31,11 @@ fail=0
 for fs in $FS; do
   R="$OUT/$fs"; rm -rf "$R"; mkdir -p "$R" || exit 1
   cp "$OUT/flushprobe" build/amiga/launcher "$WORK/fs.hdf" "$R/" || exit 1
-  sed "s#^master = .*#master = \"$R/fs.hdf\"#" "$WORK/fs.toml" > "$R/fs.toml"
+  if [ "$TARGET" = copperhf ]; then
+    sed -e 's#^\[ide\]#[copperhf]#' -e "s#^master = .*#unit0 = \"$R/fs.hdf\"#" "$WORK/fs.toml" > "$R/fs.toml"
+  else
+    sed "s#^master = .*#master = \"$R/fs.hdf\"#" "$WORK/fs.toml" > "$R/fs.toml"
+  fi
   copperline --config "$R/fs.toml" --noaudio --run "$R/launcher" --run-args "RunProg:flushprobe $fs:probe.bin" \
     --run-stack 8192 --control 127.0.0.1:0 --control-info "$R/ccp.json" 2> "$R/err.txt" & pid=$!
   # every call to the emulator is cut off after 60 s, so a wedged one cannot hang the script
@@ -36,7 +46,7 @@ for fs in $FS; do
   # a run without the fault would look just like the SFS bug, so make sure it is in place
   ctl disk.fault.set "{\"target\":$IDE,\"id\":\"c\",\"policy\":{\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$CUT},$action}]}}" \
     | grep -q '"result"' || { echo "== $fs: could not inject the fault"; stop; fail=1; continue; }
-  echo "== $fs ($MODE after $CUT writes)"
+  echo "== $fs on $TARGET ($MODE after $CUT writes)"
   # the probe cannot write before 2 s: get there in one step, then every 10 ms print a line whenever the
   # counts or the log change, until 1.5 s after the fault strikes, or 30 s if it never does
   ctl run_until '{"seconds":2}' > /dev/null
