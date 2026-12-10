@@ -54,15 +54,15 @@ boot(){
 ctl(){ copperline-ctl --info $R/ccp.json "$@"; }
 stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
 # the writer's setup line: SETUP its result code, LEVEL the synchronous level it had (0 OFF, 1 NORMAL,
-# 2 FULL, 3 EXTRA), however SYNC was spelt; both empty if it never got that far
+# 2 FULL, 3 EXTRA), however SYNC was spelt; both empty if it never got that far. BADLEVEL is set if
+# the setup worked at a level this test does not model.
 setupline(){
-  SETUP=; LEVEL=
+  SETUP=; LEVEL=; BADLEVEL=
   read -r _ SETUP _ LEVEL _ <<END
 $(grep -m1 '^setup' $R/write.log 2>/dev/null)
 END
+  [ "$SETUP" = 0 ] && case $LEVEL in 2|3) ;; *) BADLEVEL="UNSUPPORTED synchronous level '$LEVEL' (FULL or EXTRA only)";; esac
 }
-# a verdict if the writer's level is not one this test models, else nothing
-badlevel(){ case $LEVEL in 2|3|'') ;; *) echo "UNSUPPORTED synchronous level '$LEVEL' (FULL or EXTRA only)";; esac; }
 
 for fs in $FS; do
   liar=0; case " $LIARS " in *" $fs "*) liar=1;; esac
@@ -71,20 +71,20 @@ for fs in $FS; do
   if boot control $fs; then
     now=0; k=0                                     # stops on the way (the program's load) end a call early
     while [ ${now%%.*} -lt 20 ] && [ $k -lt 10 ]; do
-      now=$(ctl run_until '{"seconds":20}' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')   # the reply is last
+      now=$(ctl run_until '{"seconds":20}' | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
       now=${now:-0}; k=$((k+1))
     done
+    [ ${now%%.*} -lt 20 ] && ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null
     stop
     setupline
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
     nfailed=$(grep -c '^failed' $R/write.log 2>/dev/null); nfailed=${nfailed:-0}
     if [ ${now%%.*} -lt 20 ]; then
-      ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null
-      verdict="CONTROL RUN STOPPED at $now seconds (the machine halted, perhaps crashed by the library; see $R/end.png)"
+      verdict="CONTROL RUN STOPPED at $now seconds (the guest halted, perhaps crashed by the library, or the emulator failed; see $R/end.png and $R/err.txt)"
     elif [ "$SETUP" != 0 ]; then verdict="CONTROL FAILED: setup ${SETUP:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
     elif [ "$nfailed" -gt 0 ]; then verdict="CONTROL FAILED: $nfailed commits failed ($(grep -m1 '^failed' $R/write.log))"
     elif [ "$ncommit" -lt 5 ]; then verdict="CONTROL FAILED: only $ncommit commits by 20 seconds after power-on"
-    elif [ -n "$(badlevel)" ]; then verdict="CONTROL FAILED: $(badlevel)"
+    elif [ -n "$BADLEVEL" ]; then echo "$SYNC $fs control: $BADLEVEL; stopping"; exit 1
     elif [ "$LEVEL" = 2 ]; then verdict="ok (no flush of the journal's deletion to check at FULL)"
     else verdict="ok"; fi
     printf '%-5s %-5s control, no fault: %d commits, %d failed => %s\n' $SYNC $fs $ncommit $nfailed "$verdict"
@@ -126,7 +126,6 @@ for fs in $FS; do
       else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK"
-    [ -n "$(badlevel)" ] && verdict="$(badlevel); $verdict"
     if [ $cut = no ]; then
       if [ -z "$SETUP" ]; then verdict="NO CUT (the writer never set up: $(head -1 $R/write.log 2>/dev/null || echo no log)); $verdict"
       elif [ "$SETUP" != 0 ]; then verdict="NO CUT (the writer's setup failed: $(head -1 $R/write.log)); $verdict"

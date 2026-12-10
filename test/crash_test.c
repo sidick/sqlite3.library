@@ -4,7 +4,7 @@
 **
 ** The same command runs at every boot. The first time (no RunProg:crash.phase yet) it writes: one
 ** transaction after another on DB, each adding one to a counter and one row to a log, with PRAGMA
-** synchronous=SYNC (default FULL), and says in RunProg:write.log which ones SQLite reported committed.
+** synchronous=SYNC (default EXTRA, as the script), and says in RunProg:write.log which ones SQLite reported committed.
 ** The disk is cut under it. After the reset it runs again and checks (RunProg:check.log): it waits for
 ** the volume to be validated (as a user would), then the database must open (rolling back what the cut
 ** interrupted), pass integrity_check, and have its counter equal to its rows; the script compares the
@@ -132,7 +132,7 @@ int main(int argc, char **argv)
   if( !(SQLite3Base = OpenLibrary("sqlite3.library", LIB_VERSION)) ) return 20;
   ((struct Process *)FindTask(0))->pr_WindowPtr = (APTR)-1;   /* a failing disk is an error, not a requester */
   if( (l = Lock((STRPTR)PHASE, SHARED_LOCK)) ){ UnLock(l); rc = checker(argv[1]); }
-  else rc = writer(argv[1], argc > 2 ? argv[2] : "FULL");
+  else rc = writer(argv[1], argc > 2 ? argv[2] : "EXTRA");
   CloseLibrary(SQLite3Base);
   return rc;
 }
