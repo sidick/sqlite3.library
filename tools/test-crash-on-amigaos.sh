@@ -11,7 +11,7 @@
 #   cut N    cuts the disk after N writes, resets, and lets the same program check the database. It
 #            passes if the database opens, passes integrity_check, its counter equals its rows, and
 #            every transaction the writer was told was committed is there, less at most the last one
-#            at FULL (any number on a liar, below). Failed commits are not judged here: after a cut,
+#            at FULL (and on a liar those reported at or after the cut, below). Failed commits are not judged here: after a cut,
 #            an honest file system makes them fail.
 # Settings:
 #   WORK     directory where research/phase0/fs-matrix.sh built fs.toml and fs.hdf (FFS0, PFS0, SFS0,
@@ -33,8 +33,9 @@
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
 #            (default: all three on ide, none on copperhf; docs/durability.md). On ide that is the ROM's
 #            scsi.device, which also reports writes done after the cut without sending them, so the
-#            writer can go on committing to a dead disk for a while: a loss of any number of commits
-#            is then the file system's (in truth the driver's) rather than a failure.
+#            writer can go on committing to a dead disk for a while: the loss of commits reported at
+#            or after the cut is then the file system's (in truth the driver's) rather than a
+#            failure; one reported before it still fails the run (see the verdict below).
 # Results counted as the file system's, not failures: those losses on a liar, and an FFS volume its
 # validator cannot repair after the cut (the verdict underneath is shown with it), when the checker
 # finished (it turns off requesters, so a volume it cannot write to fails rather than blocks). A
@@ -67,7 +68,7 @@ boot(){
   R=$WORK/crash/$TARGET-$SYNC-$2-$1; rm -rf $R; mkdir -p $R/libs
   cp build/amiga/sqlite3.library $R/libs/ && cp build/amiga/crash_test build/amiga/launcher $R/ && cp $WORK/fs.hdf $R/fs.hdf || exit 1
   if [ $TARGET = copperhf ]; then                       # fs.toml without its [ide] section, and the disk on copperhf
-    awk '/^\[/ { skip = ($0 ~ /^\[ide\][ \t]*$/) } !skip' $WORK/fs.toml > $R/fs.toml
+    awk '/^[ \t]*\[/ { skip = ($0 ~ /^[ \t]*\[ide\]/) } !skip' $WORK/fs.toml > $R/fs.toml
     printf '[copperhf]\nunit0 = "%s"\n' "$R/fs.hdf" >> $R/fs.toml
   else
     sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
@@ -165,14 +166,17 @@ for fs in $FS; do
 
   for n in $CUTS; do
     boot $n $fs || { echo "$TARGET $SYNC $fs cut after $n writes: copperline did not start (see $R/err.txt)"; count fail; continue; }
-    ctl disk.fault.set "{\"target\":$DISK,\"seed\":$n,\"id\":\"crash\",\"policy\":{\"on_clear\":\"drop\",\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$n},\"action\":\"cut\"}]}}" \
+    ctl disk.fault.set "{\"target\":$DISK,\"seed\":$n,\"id\":\"crash\",\"policy\":{\"on_clear\":\"drop\",\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$n},\"action\":\"cut\"}]}}" 2>> $R/err.txt \
       | grep -q '"result"' || { echo "$TARGET $SYNC $fs cut after $n writes: the fault could not be set on $TARGET (see $R/err.txt)"; stop; count fail; continue; }
-    # run until the cut has happened
-    t=0; cut=no; halted=; chalted=; after=
-    while [ $t -lt 900 ]; do
-      t=$((t+5)); runto $t write || { halted=$STOPPED; break; }
-      ctl disk.fault.stats "{\"target\":$DISK}" | grep -q '"cut": *true' && { cut=yes; break; }
+    # run until the cut has happened, looking every 0.2 seconds, and note how many commits had been
+    # reported when it was first seen (atcut: the bound on a liar's losses, below)
+    t=0; cut=no; halted=; chalted=; after=; atcut=
+    while [ $t -lt 9000 ]; do                            # tenths of a second
+      t=$((t+2)); runto $((t/10)).$((t%10)) write || { halted=$STOPPED; break; }
+      ctl disk.fault.stats "{\"target\":$DISK}" | grep -q '"cut": *true' && {
+        cut=yes; atcut=$(grep -c '^committed' $R/write.log 2>/dev/null); break; }
     done
+    t=$(( (t+9)/10 ))                                    # whole seconds again
     [ -z "$halted" ] && { t=$((t+3)); runto $t write || halted=$STOPPED; }   # a little longer
     ctl disk.fault.stats "{\"target\":$DISK}" > $R/stats.json 2>&1
     alive=; kill -0 $pid 2>/dev/null && alive=1
@@ -196,16 +200,20 @@ for fs in $FS; do
     line=$(grep '^check:' $R/check.log 2>/dev/null)
     # Counter and rows -1: the tables are not there (the setup had not committed). "integrity none":
     # no database file, right only if nothing was committed. At FULL the last commit may be rolled
-    # back; on a liar any number may be missing (see LIARS); otherwise none.
+    # back. On a liar, commits reported after the cut may be missing too, with the one in flight at
+    # it: all but the last two reported by the time the cut was seen (one in flight, one more for the
+    # 0.2 seconds between looks; the fastest here commits every 0.13 seconds), less one more at FULL,
+    # must be there. A commit reported before the cut reached the disk, as the driver was honest then.
+    # Otherwise nothing may be missing.
     setupline
-    verdict=$(echo "$line" | awk -v c=${committed:-0} -v full=$([ "$LEVEL" = 2 ] && echo 1 || echo 0) -v liar=$liar '{
-      ic=$3; sub(";","",ic); n=$5+0; rows=$7+0; last=$9+0; c+=0;
+    verdict=$(echo "$line" | awk -v c=${committed:-0} -v atcut=${atcut:-${committed:-0}} -v full=$([ "$LEVEL" = 2 ] && echo 1 || echo 0) -v liar=$liar '{
+      ic=$3; sub(";","",ic); n=$5+0; rows=$7+0; last=$9+0; c+=0; atcut+=0;
       if (n<0 && rows<0) { n=0; rows=0; last=0 }
       if (ic=="none") { if (c==0) print "ok (no database, and nothing was committed)"; else print "MISSING"; exit }
       if (ic!="ok") print "CORRUPT"; else if (n!=rows) print "INCONSISTENT"
       else if (rows!=last) print "GAP";
       else if (last==c-1 && full) print "ok (the last commit rolled back, as FULL allows)";
-      else if (last<c && liar) print "fs: lost " c-last " reported committed (writes reported done that failed)";
+      else if (last<c && liar && last>=atcut-2-full) print "fs: lost " c-last " reported committed at or after the cut (" atcut " reported when it was seen)";
       else if (last<c) print "LOST " c-last;
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK (see $(seeing))"

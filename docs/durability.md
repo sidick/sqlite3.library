@@ -33,20 +33,22 @@ writes. There a lost commit fails the run; on IDE it is counted as the file syst
 
 ## Results (Kickstart 3.1, SQLite's default rollback journal)
 
-The same disk (PFS3 19.2) and the same build of the library, 13 cuts each, through the ROM's
-`scsi.device` on the A1200's IDE, and through `copperhf.device`, which reports failed writes:
+One RDB disk with FFS, PFS3 (pfs3aio 19.2) and SFS partitions, and one build of the library, 13 cuts
+for each file system and setting, through the ROM's `scsi.device` on the A1200's IDE and through
+`copperhf.device`, which reports failed writes. Each cell counts runs out of 13:
 
 | File system | `EXTRA`, ROM `scsi.device` | `EXTRA`, `copperhf.device` | `FULL`, ROM `scsi.device` | `FULL`, `copperhf.device` |
 |---|---|---|---|---|
-| SFS 1.279 | 1 reported commit lost in 11 | none lost | last rolled back in 10, 2 lost in 3 | last rolled back in 7 |
-| PFS3 (pfs3aio) | 1 lost in 4 | none lost | last rolled back in 6 | last rolled back in 6 |
+| SFS 1.279 | 1 commit lost: 11 runs | none lost | last rolled back: 10 runs; 2 lost: 3 runs | last rolled back: 7 runs |
+| PFS3 (pfs3aio) | 1 commit lost: 4 runs | none lost | last rolled back: 6 runs | last rolled back: 6 runs |
 | FFS 40 (ROM) | volume damaged in most runs (below) | the same | the same | the same |
 
 Every SFS and PFS3 database was consistent after every cut. Under `FULL` the last commit may be rolled
 back after a cut on any device ("What the library does" below); only the other losses are a commit
-reported and then missing. All of those were behind the ROM's `scsi.device`. Behind `copperhf.device`,
-SFS and PFS3 with `EXTRA` kept every transaction reported committed. On FFS the volume validated in 5
-of the 26 `copperhf.device` runs (3 `EXTRA`, 2 `FULL`), and none of those lost a reported commit.
+reported and then missing. All of those were behind the ROM's `scsi.device`. **Behind
+`copperhf.device`, SFS and PFS3 with `EXTRA` kept every transaction reported committed.** On FFS the
+volume validated in 5 of the 26 `copperhf.device` runs (3 `EXTRA`, 2 `FULL`), and none of those lost a
+reported commit.
 
 How many commits are lost behind the ROM's driver varies with the build of the library, since a change
 in its code moves where in a commit each cut lands: earlier builds lost PFS3's last commit in 4 to 5 of
@@ -90,10 +92,11 @@ stop at the failed write with their own Retry/Cancel requester, and the flush is
 
 SQLite trusts the flush. That is all a program can do: its commit is durable only if the flush
 before it was. So on these drivers, the transaction being committed at the moment of the cut can be
-reported committed and then be missing after the reboot. More can go: after the cut the driver reports
-every write done without sending it to the drive, so a program can go on committing to a dead disk
-for a while (in the `FULL` runs above, SFS lost two). The database is
-still consistent. On `copperhf.device`, which reports the failed writes, no such loss happened.
+reported committed and then be missing after the reboot. Under `FULL` that can come on top of the
+rollback `FULL` allows, two in all (SFS, above). After the cut the driver goes on reporting writes done
+without sending them to the drive (`upstream/scsi-device-write-errors.md`), so a commit started then
+can be reported too; the crash test allows for that on this driver (`LIARS`). The database is still
+consistent. On `copperhf.device` no such loss happened (Results).
 
 Why the two file systems lose different numbers was not looked into. Not ours to fix, nor the file
 systems': see "To report upstream" below.
@@ -108,19 +111,18 @@ systems': see "To report upstream" below.
   durable, and the library sends the file system holding the journal an `ACTION_FLUSH` after deleting
   it (`os_sync_dir`). With `FULL`, the default, the last transaction can be rolled back after a power
   cut even on a file system that flushes honestly. On `copperhf.device`, `EXTRA` took that from 6 or 7
-  of 13 to none; behind the ROM's `scsi.device` the losses that remain come from writes it reported
+  of 13 runs to none; behind the ROM's `scsi.device` the losses that remain come from writes it reported
   done that had failed.
 
 For a program that must lose as little as possible: use `PRAGMA synchronous=EXTRA`, and keep the
 database on SFS or PFS3, not FFS. Behind the ROM's `scsi.device` none of the three can promise that a
 transaction reported committed survives a power cut at that moment; SFS and PFS3 do promise a
-consistent database. Behind a driver that reports failed writes (here `copperhf.device`), SFS and PFS3
-with `EXTRA` kept every transaction reported committed.
+consistent database. Behind a driver that reports failed writes they lost none (Results).
 
-Behind the ROM's `scsi.device` every file system tested can lose reported commits, so the cut runs
-there cannot tell a write wrongly reported done from the library forgetting to flush, and count those
-losses as the file system's. On `copperhf.device` they can: a lost commit fails the run, and with
-`EXTRA` none was lost on SFS or PFS3. Two other checks cover the library too: on the host,
+Behind the ROM's `scsi.device` every file system tested can lose the commits reported at or after the
+cut, so the cut runs there count those as the file system's; a commit reported before the cut that
+went missing still fails the run, since the driver was honest until then. On `copperhf.device` any
+lost commit fails the run. Two other checks cover the library too: on the host,
 `test_dir_sync` in `test/vfs_test.c` checks that the VFS asks for the flush under `EXTRA`; on
 Kickstart, the crash script's control run (the same writer, no fault, 20 seconds) must commit with none
 failing, and under `EXTRA` a journal directory that cannot be locked, or a flush the file system
