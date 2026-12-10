@@ -50,8 +50,9 @@
 WORK=$(CDPATH= cd -- "$WORK" > /dev/null && pwd -P) || exit 1   # absolute: the script changes directory
 case $WORK in *[!A-Za-z0-9/._+,:@=-]*) echo "WORK=$WORK: letters, digits and / . _ + , : @ = - only"; exit 1;; esac
 [ -f "$WORK/fs-base.toml" ] && [ -f "$WORK/fs.hdf" ] || { echo "$WORK: no fs-base.toml or fs.hdf (run research/phase0/fs-matrix.sh)"; exit 1; }
+grep -q '^\[floppy\.df1\]' "$WORK/fs-base.toml" && { echo "$WORK/fs-base.toml: from an older fs-matrix.sh, with a shared floppy (run it again)"; exit 1; }
 : ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${TARGET:=copperhf}
-for fs in $FS; do case $fs in *[!A-Za-z0-9]*) echo "FS=$FS: partition names, letters and digits only"; exit 1;; esac; done
+case $FS in *[!A-Za-z0-9\ ]*) echo "FS=$FS: partition names, letters and digits only"; exit 1;; esac
 TARGET=$(echo "$TARGET" | tr A-Z a-z)
 case $TARGET in
   ide)      : ${LIARS=FFS0 PFS0 SFS0};;
@@ -60,7 +61,8 @@ case $TARGET in
 esac
 : ${LIMIT:=3600}
 : ${CUTS=40 97 151 230 333 418 560 702 876 1033 1500 2222 3001}
-HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
+case $CUTS in *[!0-9\ ]*) echo "CUTS=$CUTS: numbers of writes only"; exit 1;; esac
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." > /dev/null && pwd -P); cd "$HERE" || exit 1
 case $LIMIT in ''|0*|*[!0-9]*|????????*) echo "LIMIT=$LIMIT: a whole number of seconds, 1 to 9999999"; exit 1;; esac
 case $(echo "$SYNC" | tr a-z A-Z) in FULL|2) SYNC=FULL;; EXTRA|3) SYNC=EXTRA;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
 make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/crash_test build/amiga/launcher > /dev/null || exit 1

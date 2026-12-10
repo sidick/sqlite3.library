@@ -8,9 +8,12 @@
 #   PFS3, SFS  handler binaries (pfs3aio, and SmartFilesystem from AmigaOS3.x/L)
 : ${WORK:?work directory} ${FORMAT:=$HOME/amiga/wb314/full/System/Format} ${PFS3:?pfs3aio binary} ${SFS:?SmartFilesystem 68k binary}
 : ${ROM:=$HOME/src/volamos/assets/amiga-os-310-a1200.rom} ${TOOLCHAIN:=/opt/m68k-amigaos-gcc-16.2}
-HERE=$(cd "$(dirname "$0")" && pwd); mkdir -p "$WORK/run" || exit 1
-WORK=$(CDPATH= cd -- "$WORK" > /dev/null && pwd -P) && cd "$WORK" || exit 1   # absolute: it goes into fs.toml
-case $WORK$ROM in *[\"\\]*) echo "WORK and ROM: no quote or backslash (they go into TOML strings)"; exit 1;; esac
+# abs PATH: PATH made absolute (the script changes directory, and WORK and ROM go into TOML)
+abs(){ (CDPATH= cd -- "$(dirname -- "$1")" > /dev/null && printf '%s/%s\n' "$(pwd -P)" "$(basename -- "$1")"); }
+case $WORK$ROM in *[\"\\[:cntrl:]]*) echo "WORK and ROM: no quote, backslash or control character (they go into TOML strings)"; exit 1;; esac
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" > /dev/null && pwd -P); mkdir -p "$WORK/run" || exit 1
+WORK=$(abs "$WORK") && ROM=$(abs "$ROM") && FORMAT=$(abs "$FORMAT") && PFS3=$(abs "$PFS3") && SFS=$(abs "$SFS") || exit 1
+cd "$WORK" || exit 1
 rm -f run/*.log fs.hdf ffs.adf fs-base.toml fs.toml
 $TOOLCHAIN/bin/m68k-amigaos-gcc -Os -m68020-60 -noixemul -o run/fsprobe "$HERE/fsprobe.c" || exit 1
 cp "$FORMAT" run/Format; printf '\n\n\n\n\n\n' > run/yes.txt
@@ -32,7 +35,14 @@ fast = "8M"
 drives = 2
 speed = 0
 EOT
-{ cat fs-base.toml; printf '[floppy.df1]\npath = "%s"\nwrite_protected = false\n[ide]\nmaster = "%s"\n' "$WORK/ffs.adf" "$WORK/fs.hdf"; } > fs.toml
+cp fs-base.toml fs.toml
+cat >> fs.toml <<EOT
+[floppy.df1]
+path = "$WORK/ffs.adf"
+write_protected = false
+[ide]
+master = "$WORK/fs.hdf"
+EOT
 probe() { n=$1; shift   # Copperline's exit status 4 means the program never returned (e.g. a requester)
   copperline --config fs.toml --noaudio --run run/fsprobe --run-args "$* RunProg:$n.log" --exit-on-return \
     --screenshot-after 300 "$WORK/end-$n.png" > /dev/null 2> "cl-$n.err"; echo "$n: exit $?"; }
