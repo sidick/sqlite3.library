@@ -43,7 +43,8 @@
 : ${LIMIT:=3600}
 : ${CUTS=40 97 151 230 333 418 560 702 876 1033 1500 2222 3001}
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
-case $LIMIT in ''|*[!0-9]*) echo "LIMIT=$LIMIT: a number of seconds"; exit 1;; esac
+case $LIMIT in [1-9]*) case $LIMIT in *[!0-9]*) LIMIT=;; esac;; *) LIMIT=;; esac
+[ -n "$LIMIT" ] || { echo "LIMIT: a whole number of seconds, more than 0"; exit 1; }
 case $(echo "$SYNC" | tr a-z A-Z) in FULL|2) SYNC=FULL;; EXTRA|3) SYNC=EXTRA;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
 make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/crash_test build/amiga/launcher > /dev/null || exit 1
 IDE='{"kind":"ide","unit":0}'
@@ -65,24 +66,33 @@ boot(){
 # ctl: a call to the emulator, cut off at the run's DEADLINE (with 30 seconds' grace, for the
 # calls that clean up after it)
 ctl(){
-  left=$(( DEADLINE - $(date +%s) )); [ $left -lt 30 ] && left=30
-  perl -e 'alarm shift; exec @ARGV' $left copperline-ctl --info $R/ccp.json "$@"
+  grace=$(( DEADLINE - $(date +%s) )); [ $grace -lt 30 ] && grace=30
+  perl -e 'alarm shift; exec @ARGV' $grace copperline-ctl --info $R/ccp.json "$@"
 }
-stop(){ ctl shutdown > /dev/null 2>&1 || kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; }
+# kill: the emulator gone, at once; pid is forgotten once reaped, so it is never signalled again
+kill9(){ [ -n "$pid" ] && { kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; }; pid=; }
+# stop: shut the emulator down, killing it if it has not gone in 10 seconds
+stop(){
+  [ -n "$pid" ] || return
+  ctl shutdown > /dev/null 2>&1
+  i=0; while kill -0 $pid 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+  kill9
+}
 # shot [NAME]: a screenshot (NAME.png, default end.png) of the machine, if the emulator is running
 shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/${1:-end}.png\"}" > /dev/null 2>> $R/err.txt; }
-# runto T: run the machine to T emulated seconds. Stops on the way (the program's load) end a
+# runto T [NAME]: run the machine to T emulated seconds. Stops on the way (the program's load) end a
 # run_until early, so it is asked again while the clock moves on; 10 calls in a row without that is
-# a halt. Each run (from its boot) has LIMIT seconds of the host's time, and a call still going then
-# is cut off. False if the machine does not get to T, with STOPPED saying why: the guest halted, the
+# a halt. The writer (from the boot) and the checker (from the reset) each have LIMIT seconds of
+# the host's time, and a call still going then is cut off. False if the machine does not get to T, with STOPPED saying why: the guest halted, the
 # emulator exited, or the time ran out. copperline-ctl prints each message as one line of JSON; the
 # reply is the one with "result".
+# NAME, if given, names the screenshot taken when the time runs out (default end).
 runto(){
   k=0; now=
   while [ $k -lt 10 ]; do
     left=$(( DEADLINE - $(date +%s) ))
     if [ $left -le 0 ]; then                   # a run that hangs cannot be trusted further
-      shot; kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null
+      shot $2; kill9
       STOPPED="out of time ($LIMIT seconds of the host's) short of $1 seconds, at ${now:-?} (a slow host, or a hang)"
       return 1
     fi
@@ -118,7 +128,7 @@ for fs in $FS; do
 
   # The control run: the library's commits must work on this file system.
   if boot control $fs; then
-    stopped=0; runto 20 || { stopped=1; shot write; }
+    stopped=0; runto 20 write || { stopped=1; shot write; }
     stop
     setupline
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
@@ -143,10 +153,10 @@ for fs in $FS; do
     # run until the cut has happened
     t=0; cut=no; halted=; chalted=; after=
     while [ $t -lt 900 ]; do
-      t=$((t+5)); runto $t || { halted=$STOPPED; break; }
+      t=$((t+5)); runto $t write || { halted=$STOPPED; break; }
       ctl disk.fault.stats "{\"target\":$IDE}" | grep -q '"cut": *true' && { cut=yes; break; }
     done
-    [ -z "$halted" ] && { t=$((t+3)); runto $t || halted=$STOPPED; }   # a little longer
+    [ -z "$halted" ] && { t=$((t+3)); runto $t write || halted=$STOPPED; }   # a little longer
     ctl disk.fault.stats "{\"target\":$IDE}" > $R/stats.json 2>&1
     alive=; kill -0 $pid 2>/dev/null && alive=1
     if grep -q '"cut": *true' $R/stats.json; then cut=yes
@@ -156,9 +166,9 @@ for fs in $FS; do
     # if the emulator is still there the machine is reset and checked, for the database's result.
     if [ -n "$halted" ] && [ $cut = yes ] && [ -n "$alive" ]; then after=$halted; halted=; fi
     if [ -z "$halted" ]; then                            # the power comes back, and the checker runs
+      DEADLINE=$(( $(date +%s) + LIMIT ))                # the checker's own time
       ctl disk.fault.clear "{\"target\":$IDE}" > /dev/null
       ctl machine.reset '{"kind":"cold"}' > /dev/null
-      DEADLINE=$(( $(date +%s) + LIMIT ))                # the checker's own time
       while [ $t -lt 1800 ] && ! grep -q '^check:' $R/check.log 2>/dev/null; do
         t=$((t+5)); runto $t || { chalted=$STOPPED; break; }
       done
