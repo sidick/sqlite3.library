@@ -12,6 +12,10 @@ match its view of it, and waits on its own error requester.
 
 - pfs3aio `$VER: Professional-File-System-III 19.2 PFS3AIO-VERSION (2.10.2018)`. SHA-256
   `185fae785d0f6e15a1936ecb44e4cb18a21b6f701094c57edbd331e5f9a16047`.
+- pfs3aio `$VER: Professional-File-System-III 26.0 beta PFS3AIO-VERSION (10.12.2026)`, from
+  `pfs3aio_26_beta.lha` (a beta handed to us, not a published release). SHA-256
+  `62919d5feee1be108fff5876a3aff36c7618c7b6778787313bb24d3a6bb021e2`. Results under "Still present in
+  26.0 beta".
 - Kickstart 3.1 (40.68, A1200), in the Copperline emulator: 68020, an IDE drive through the ROM's
   `scsi.device`.
 - An RDB disk with a PFS3 partition (DosType `PFS\3`), built by `research/phase0/fs-matrix.sh`.
@@ -64,15 +68,16 @@ handler, and everything waiting on it, waits for someone to answer.
 
 ## Still present in 26.0 beta
 
-`$VER: Professional-File-System-III 26.0 beta PFS3AIO-VERSION (10.12.2026)`, SHA-256
-`62919d5feee1be108fff5876a3aff36c7618c7b6778787313bb24d3a6bb021e2`, from `pfs3aio_26_beta.lha`. Its
-notes say a failed write now keeps the cached data and a failed root block write is checked, but the flush
-still reports success. Same disk layout and runs as above:
+The 26.0 beta (see "Version and setup"), with the same disk layout and runs as above. Its release notes
+say a failed write now keeps the cached data and a failed root block write is checked. The flush still
+reports success. The first line below is from before the flush; writes 26 to 32 are the flush's own:
 
-    MODE=error  t=3.06 errored:2 flushes:30 writes:32 | 3 write 2048 (0) flushing
+    MODE=error  t=3.05 errored:0 flushes:25 writes:25 | 3 write 2048 (0) flushing
+                t=3.06 errored:2 flushes:30 writes:32 | 3 write 2048 (0) flushing
                 t=3.07 errored:2 flushes:30 writes:32 | 3 write 2048 (0) flushing flush -1 (0)
                 t=3.08 errored:2 flushes:30 writes:32 | ... flush -1 (0) close -1 (0)
-    MODE=cut    t=3.06 cut:true  flushes:30 writes:31 | 3 write 2048 (0) flushing
+    MODE=cut    t=3.05 cut:false flushes:25 writes:25 | 3 write 2048 (0) flushing
+                t=3.06 cut:true  flushes:30 writes:31 | 3 write 2048 (0) flushing
                 t=3.07 cut:true  flushes:30 writes:31 | 3 write 2048 (0) flushing flush -1 (0)
 
 With writes failing, the next `Open` again never returns, and the screen shows
@@ -82,9 +87,12 @@ With writes failing, the next `Open` again never returns, and the screen shows
     ALERT:
     Wrong index block id 00000000, expected 00004D49, block 104, ...
 
-(19.2 read `00004442` at block 758; 26.0 reads zeros at block 104, perhaps an index block whose write
-failed.) The rest of `research/phase0/fs-matrix.sh` gives the same results as 19.2 on PFS0, apart from the
-free block count.
+where 19.2 read `00004442` at block 758. After the power cut, `Close` again never returns, and the screen
+shows `Read 1 Error 4294967293 on block 21952 + 2` with Retry and Cancel, as in 19.2.
+
+The rest of `research/phase0/fs-matrix.sh` gives the same results on PFS0 for 19.2 and 26.0, apart from
+the volume size `Info` reports (`id_NumBlocks`) for the same partition: 19303 blocks for 19.2, 18999 for
+26.0.
 
 ## What was expected
 
@@ -104,7 +112,8 @@ consistent; only that last transaction was lost.
 
 ## Before filing
 
-- 26.0 beta still has it (above). Check later versions too. Read how `ACTION_FLUSH`
+- 26.0 beta still has it (above). Check later versions too (github.com/tonioni/pfs3aio, and wherever
+  the 26.0 beta comes from). Read how `ACTION_FLUSH`
   (`UpdateDisk` and the cache write-back) handles an error from the device.
 - The error in the requester, from the power-cut run, is 4294967293, which is -3, exec's
   `IOERR_NOCMD` ("command not supported"). In both runs the emulator fails the request as "not
