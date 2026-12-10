@@ -42,6 +42,14 @@ Consequences, all deliberate:
 - **A file opened read-only first and read-write later** is upgraded in place by closing the shared
   hold and taking an exclusive one (`os_reopen_rw`). For an instant the file is unheld; if another
   program takes it then, the open reports busy.
+- **Opening, upgrading and closing a file are done outside the table's mutex.** They are DOS calls
+  (`Lock`, `Examine`, `OpenFromLock`, `Close`) that can take seconds on a slow device: a floppy
+  spinning up, a network handler. Meanwhile the file's entry stays in the table marked busy, and the
+  task doing the work holds the entry's I/O mutex. Lock and unlock calls, and opens of other files,
+  go on. An open, delete or access check of the *same* name waits for the work to finish, then looks
+  again (`wait_for`). So an open that comes during a close finds the file closed, not still held and
+  busy, and two tasks opening one file at once share one handle. The table's mutex is always taken
+  before an entry's I/O mutex, and nothing holding an I/O mutex waits for the table's.
 
 ## The exclusive hold
 
@@ -172,12 +180,12 @@ fails under them; see `docs/durability.md`, which also covers the journal's dele
   disk. Name the volume (`MyDisk:db.sqlite`) for removable media: a changed disk then makes DOS ask
   for the right one, or the operation fail.
 
-- **Opening a file holds the library-wide table mutex across the DOS calls** (`Lock`, `Examine`,
-  `OpenFromLock`, and `SameLock` while looking for the file in the table). While one task opens a database
-  on a slow device (a floppy spinning up, a network handler), other tasks' lock, unlock and close calls
-  wait behind it, including calls for unrelated databases. Correct, but not as concurrent as it could be.
-  The fix is an "opening" state on the entry so the mutex can be dropped around the DOS work; planned
-  for Phase 2, when several programs really do share the library. (Found by code review.)
+- **Looking a name up in the table calls `SameLock` under the table's mutex**, for each open file with
+  the same leaf name. Opening, upgrading and closing are outside it (see "One handle per file"), but
+  this comparison is not. When both directories are on one volume, `SameLock` asks that file system
+  (`ACTION_SAME_LOCK`), and waits if the file system is busy, with the table's mutex held. That happens
+  only when an open file has the same leaf name on the same volume: most often the same database opened
+  a second time.
 - **DOS requesters for a path the caller named.** Looking up the directory of a database path can put up
   "Please insert volume X" if the volume is absent. That is deliberate: it is the standard AmigaDOS
   behaviour for a path the caller chose, and it lets a user insert the disk. Anything the library
@@ -191,7 +199,7 @@ fails under them; see `docs/durability.md`, which also covers the journal's dele
 | What | Where |
 |---|---|
 | Lock rules against an independent model | `test/lockmgr_test.c` (host) |
-| VFS with real SQLite: sharing, busy, outsider, identity, zero-fill, hot journal, killed client, read-only, temporary files, threads | `test/vfs_test.c` (host; also under ThreadSanitizer and AddressSanitizer: `make test-tsan test-asan`) |
+| VFS with real SQLite: sharing, busy, outsider, identity, zero-fill, hot journal, killed client, read-only, temporary files, slow opens and closes, threads | `test/vfs_test.c` (host; also under ThreadSanitizer and AddressSanitizer: `make test-tsan test-asan`) |
 | The same on AmigaDOS, with real locks and real processes | `test/amiga_test.c`, run on RAM:, FFS, PFS3 and SFS by `tools/test-on-amigaos.sh` |
 | Whether a file system enforces what this relies on | `research/phase0/fs-matrix.sh` |
 

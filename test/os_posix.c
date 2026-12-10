@@ -51,8 +51,21 @@ static int classify(int e){
   }
 }
 
+/* Tests only: opens, upgrades and closes of a path containing os_test_slow_name dwell os_test_slow_us first,
+** as on a slow device, counting in os_test_slow_entered as each one starts. */
+const char *os_test_slow_name;
+int os_test_slow_us, os_test_slow_entered;
+static void dwell(const char *path){
+  const char *n = __atomic_load_n(&os_test_slow_name, __ATOMIC_ACQUIRE);
+  if( n && strstr(path, n) ){
+    __atomic_add_fetch(&os_test_slow_entered, 1, __ATOMIC_ACQ_REL);
+    usleep(__atomic_load_n(&os_test_slow_us, __ATOMIC_RELAXED));
+  }
+}
+
 int os_open(const char *zFull, int rw, int create, int excl, OsFile **pp, sqlite3_int64 *pSize){
   int flags = rw ? O_RDWR : O_RDONLY, fd; struct stat st; OsFile *f;
+  dwell(zFull);
   if( create ) flags |= O_CREAT | (excl ? O_EXCL : 0);
   fd = open(zFull, flags, 0644);
   if( fd < 0 ) return classify(errno);
@@ -67,7 +80,9 @@ int os_filesize(OsFile *f, sqlite3_int64 *pSize){
   *pSize = st.st_size; return OS_OK;
 }
 int os_reopen_rw(OsFile *f, sqlite3_int64 *pSize){
-  int fd = open(f->path, O_RDWR);
+  int fd;
+  dwell(f->path);
+  fd = open(f->path, O_RDWR);
   if( fd < 0 ) return classify(errno);
   close(f->fd);                            /* drops our shared hold... */
   f->fd = fd;
@@ -98,7 +113,7 @@ int os_write(OsFile *f, const void *buf, int n, sqlite3_int64 off){
 }
 int os_truncate(OsFile *f, sqlite3_int64 size){ return ftruncate(f->fd, size) ? OS_IO : OS_OK; }
 int os_sync(OsFile *f, int full){ return fsync(f->fd) ? OS_IO : OS_OK; }
-int os_close(OsFile *f){ close(f->fd); free(f->path); free(f); return OS_OK; }
+int os_close(OsFile *f){ dwell(f->path); close(f->fd); free(f->path); free(f); return OS_OK; }
 
 int os_delete(const char *zFull){ return unlink(zFull) ? classify(errno) : OS_OK; }
 int os_test_dir_syncs;          /* tests only: how many times os_sync_dir was asked */

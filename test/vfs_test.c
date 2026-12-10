@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <time.h>
 #include <sched.h>
 #include <signal.h>
 #include <sys/resource.h>
@@ -370,6 +371,84 @@ static void test_close_all_race(void){
   sqlite3_close(r);                                        /* and a late close is harmless */
 }
 
+/* Opening, upgrading and closing a file are done outside the table mutex (amivfs.c, wait_for): while they
+** dwell on a slow device, work on other files goes on, and a second open of the same name waits and shares. */
+extern const char *os_test_slow_name;
+extern int os_test_slow_us, os_test_slow_entered;
+static long nowMs(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000L + t.tv_nsec / 1000000; }
+typedef struct { char path[400]; int flags; sqlite3 *db; int rc; } SlowOpen;   /* path: P() is not thread-safe */
+static void *slowOpen(void *arg){
+  SlowOpen *s = (SlowOpen*)arg;
+  s->rc = sqlite3_open_v2(s->path, &s->db, s->flags, "amiga");
+  return 0;
+}
+static void *slowClose(void *arg){ sqlite3_close((sqlite3*)arg); return 0; }
+/* Start f(arg) on a thread, and return once it is dwelling in a slow file call. */
+static void startSlow(pthread_t *th, void *(*f)(void*), void *arg){
+  int n = __atomic_load_n(&os_test_slow_entered, __ATOMIC_ACQUIRE);
+  pthread_create(th, 0, f, arg);
+  while( __atomic_load_n(&os_test_slow_entered, __ATOMIC_ACQUIRE) == n ) sched_yield();
+}
+/* Time a whole write transaction on another file, from open to close. */
+static long otherWork(void){
+  long t0 = nowMs(); sqlite3 *o = openDb("other.db", RW);
+  run(o, "create table if not exists t(x); insert into t values(1)");
+  sqlite3_close(o);
+  return nowMs() - t0;
+}
+static void test_slow_open(void){
+  SlowOpen a = { "", RW }, b = { "", SQLITE_OPEN_READWRITE }, m = { "", SQLITE_OPEN_READWRITE };
+  pthread_t ta, tb; sqlite3 *c = 0, *r = 0; long ms; int rc;
+  sqlite3 *w = openDb("slow.db", RW);
+  snprintf(a.path, sizeof(a.path), "%s", P("slow.db")); strcpy(b.path, a.path);
+  snprintf(m.path, sizeof(m.path), "%s", P("slowmissing.db"));
+  run(w, "create table t(x); insert into t values(1)"); sqlite3_close(w);
+  otherWork();
+  __atomic_store_n(&os_test_slow_us, 400000, __ATOMIC_RELAXED);
+  __atomic_store_n(&os_test_slow_name, "slow", __ATOMIC_RELEASE);
+
+  startSlow(&ta, slowOpen, &a);                            /* a is opening slow.db... */
+  pthread_create(&tb, 0, slowOpen, &b);                    /* ...b opens it too, and must wait for a */
+  ms = otherWork();
+  CHECK(ms < 200, "a write on another file while one is opening: %ld ms (the open takes 400)", ms);
+  pthread_join(ta, 0); pthread_join(tb, 0);
+  CHECK(a.rc == SQLITE_OK && b.rc == SQLITE_OK, "both opened: %d %d", a.rc, b.rc);
+  CHECK(amivfs_open_files() == 1, "and share one open file: %d", amivfs_open_files());
+  CHECK(scalar(b.db, "select count(*) from t") == 1, "the second reads it");
+
+  sqlite3_close(a.db);                                     /* b still uses it: no file call */
+  startSlow(&tb, slowClose, b.db);                         /* b closes the file, slowly... */
+  ms = otherWork();
+  CHECK(ms < 200, "a write on another file while one is closing: %ld ms", ms);
+  rc = sqlite3_open_v2(a.path, &c, SQLITE_OPEN_READWRITE, "amiga");   /* ...while c opens it */
+  CHECK(rc == SQLITE_OK, "an open during the close waits for it, not busy: %d", rc);
+  pthread_join(tb, 0);
+  CHECK(c && run(c, "insert into t values(2)") == 0, "and can write");
+
+  /* c has it read-write; r read-only, then upgraded by a second writer while others work */
+  sqlite3_close(c);
+  __atomic_store_n(&os_test_slow_name, 0, __ATOMIC_RELEASE);
+  r = openDb("slow.db", SQLITE_OPEN_READONLY);
+  __atomic_store_n(&os_test_slow_name, "slow", __ATOMIC_RELEASE);
+  startSlow(&ta, slowOpen, &b);                            /* b upgrades the handle, slowly */
+  ms = otherWork();
+  CHECK(ms < 200, "a write on another file while one is upgraded: %ld ms", ms);
+  pthread_join(ta, 0);
+  CHECK(b.rc == SQLITE_OK && run(b.db, "insert into t values(3)") == 0, "the upgrade worked: %d", b.rc);
+  CHECK(scalar(r, "select count(*) from t") == 3, "and the reader sees the writes");
+  sqlite3_close(b.db); sqlite3_close(r);
+
+  startSlow(&ta, slowOpen, &m);                            /* an open that will fail: no such file... */
+  rc = sqlite3_open_v2(m.path, &c, RW, "amiga");               /* ...while another creates it */
+  pthread_join(ta, 0);
+  CHECK(m.rc == SQLITE_CANTOPEN, "the open without create failed: %d", m.rc);
+  CHECK(rc == SQLITE_OK && run(c, "create table t(x)") == 0, "the one that waited for it created the file: %d", rc);
+  sqlite3_close(m.db); sqlite3_close(c);
+
+  __atomic_store_n(&os_test_slow_name, 0, __ATOMIC_RELEASE);
+  CHECK(amivfs_open_files() == 0, "closed");
+}
+
 /* A write that fails after part of it was written must not leave the cached size understated. */
 static void test_failed_write(void){
   sqlite3_vfs *v = sqlite3_vfs_find("amiga");
@@ -446,7 +525,7 @@ int main(int argc, char **argv){
   printf("SQLite %s, VFS 'amiga', test directory %s\n", sqlite3_libversion(), dir);
 #define RUN(t) do{ int f0 = nFail; printf("  %-18s", #t); t(); printf("%s\n", nFail == f0 ? "ok" : "FAILED"); }while(0)
   RUN(test_basic); RUN(test_two_connections); RUN(test_outsider); RUN(test_identity); RUN(test_zero_fill);
-  RUN(test_hot_journal); RUN(test_dead_client); RUN(test_readonly); RUN(test_temp_files); RUN(test_upgrade_race); RUN(test_close_all); RUN(test_failed_write); RUN(test_dir_sync); RUN(test_close_all_race); RUN(test_threads);
+  RUN(test_hot_journal); RUN(test_dead_client); RUN(test_readonly); RUN(test_temp_files); RUN(test_upgrade_race); RUN(test_close_all); RUN(test_failed_write); RUN(test_dir_sync); RUN(test_close_all_race); RUN(test_slow_open); RUN(test_threads);
   printf("%d checks, %d failures\n", nCheck, nFail);
   { char cmd[300]; sprintf(cmd, "rm -rf %s", dir); if( !nFail ) system(cmd); else printf("kept %s\n", dir); }
   return nFail != 0;
