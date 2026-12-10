@@ -29,6 +29,12 @@ unit0 = \"$OUT/blank.hdf\"";;
 unit0 = \"$OUT/blank.hdf\"";;
   *)        echo "MACHINE=$MACHINE: A1200, A3000 or copperhf"; exit 1;;
 esac
+case $REQ in query|write|write64|nsdwrite64|scsiwrite|read) ;; *) echo "REQ=$REQ: query, write, write64, nsdwrite64, scsiwrite or read"; exit 1;; esac
+case $ACTION in
+  error) act="\"action\":\"error\",\"code\":\"$CODE\""; how="error $CODE";;
+  cut)   act='"action":"cut"'; how=cut;;
+  *)     echo "ACTION=$ACTION: error or cut"; exit 1;;
+esac
 model=$MACHINE; [ "$MACHINE" = copperhf ] && model=A1200
 "$TOOLCHAIN/bin/m68k-amigaos-gcc" -Os -m68020-60 -noixemul -Wall -o "$OUT/devprobe" upstream/devprobe.c || exit 1
 cp build/amiga/launcher "$OUT/" || exit 1
@@ -42,16 +48,11 @@ stop(){ ctl shutdown > /dev/null 2>&1; sleep 1; kill -9 $pid 2>/dev/null; wait $
 i=0; while [ ! -s "$OUT/ccp.json" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
 [ -s "$OUT/ccp.json" ] || { echo "the emulator did not start (see $OUT/err.txt)"; stop; exit 1; }
 T="{\"kind\":\"$target\",\"unit\":0}"
-case $ACTION in
-  error) act="\"action\":\"error\",\"code\":\"$CODE\"";;
-  cut)   act='"action":"cut"';;
-  *)     echo "ACTION=$ACTION: error or cut"; stop; exit 1;;
-esac
 ctl disk.fault.set "{\"target\":$T,\"id\":\"p\",\"policy\":{\"rules\":[{\"op\":\"$OP\",\"lba\":{\"from\":64,\"to\":64},$act}]}}" \
   | grep -q '"result"' || { echo "could not inject the fault"; stop; exit 1; }
 # step a second at a time until the probe has finished (one long run_until can stop early)
 t=0; while [ $t -lt 40 ]; do t=$((t+1)); ctl run_until "{\"seconds\":$t}" > /dev/null; grep -q '^done' "$OUT/probe.log" 2>/dev/null && break; done
-echo "== $MACHINE, $(basename "$ROM"), $REQ, $OP fails ($ACTION $CODE); the drive's counts: $(ctl disk.fault.stats "{\"target\":$T}" | tr -d '\n ' | grep -o '"\(cut\|reads\|writes\|errored\)":[a-z0-9]*' | tr '\n' ' ')"
+echo "== $MACHINE, $(basename "$ROM"), $REQ, $OP fails ($how); the drive's counts: $(ctl disk.fault.stats "{\"target\":$T}" | tr -d '\n ' | grep -o '"\(cut\|reads\|writes\|errored\)":[a-z0-9]*' | tr '\n' ' ')"
 stop
 grep -q '^done' "$OUT/probe.log" 2>/dev/null || { echo "the probe did not finish (see $OUT)"; exit 1; }
 cat "$OUT/probe.log"

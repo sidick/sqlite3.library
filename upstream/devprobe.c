@@ -22,6 +22,7 @@
 #include <proto/exec.h>
 
 #define LBA 64                                   /* well inside a blank disk */
+#define BUFSIZE 548                              /* a block, then a SCSI command (16) and sense data (18) */
 
 static void io(FILE *log, struct IOStdReq *r, UBYTE *buf, const char *name, UWORD cmd)
 {
@@ -42,12 +43,12 @@ static void io(FILE *log, struct IOStdReq *r, UBYTE *buf, const char *name, UWOR
 static void scsi(FILE *log, struct IOStdReq *r, UBYTE *buf)
 {
   struct SCSICmd sc;
-  UBYTE cdb[10], sense[18];
+  UBYTE *cdb = buf + 512, *sense = buf + 528;    /* in the AllocMem buffer too, longword aligned */
   int k;
   for(k=0; k<3; k++){
     memset(buf, 0x66+k, 512);
-    memset(cdb, 0, sizeof cdb);
-    memset(sense, 0, sizeof sense);
+    memset(cdb, 0, 10);
+    memset(sense, 0, 18);
     cdb[0] = 0x2a;                               /* WRITE(10) */
     cdb[5] = LBA;
     cdb[8] = 1;                                  /* one block */
@@ -55,10 +56,10 @@ static void scsi(FILE *log, struct IOStdReq *r, UBYTE *buf)
     sc.scsi_Data = (UWORD *)buf;
     sc.scsi_Length = 512;
     sc.scsi_Command = cdb;
-    sc.scsi_CmdLength = sizeof cdb;
+    sc.scsi_CmdLength = 10;
     sc.scsi_Flags = SCSIF_WRITE | SCSIF_AUTOSENSE;
     sc.scsi_SenseData = sense;
-    sc.scsi_SenseLength = sizeof sense;
+    sc.scsi_SenseLength = 18;
     r->io_Command = HD_SCSICMD;
     r->io_Data = &sc;
     r->io_Length = sizeof sc;
@@ -82,7 +83,7 @@ static void query(FILE *log, struct IOStdReq *r, UBYTE *buf)
   if( r->io_Error==0 && r->io_Actual>=16 && q->nsdqr_DevQueryFormat==0 ){
     UWORD *c = q->nsdqr_SupportedCommands;
     fprintf(log, " type %u subtype %u commands", (unsigned)q->nsdqr_DeviceType, (unsigned)q->nsdqr_DeviceSubType);
-    while( c && *c ) fprintf(log, " %u", (unsigned)*c++);
+    while( c && *c ) fprintf(log, " 0x%x", (unsigned)*c++);
   }
   fprintf(log, "\n");
 }
@@ -98,7 +99,7 @@ int main(int argc, char **argv)
   int rc = 20;
   if( !(log = fopen("RunProg:probe.log", "w")) ) return 20;
   if( !(port = CreateMsgPort()) || !(r = (struct IOStdReq *)CreateIORequest(port, sizeof(*r)))
-   || !(buf = (UBYTE *)AllocMem(512, MEMF_PUBLIC)) ){
+   || !(buf = (UBYTE *)AllocMem(BUFSIZE, MEMF_PUBLIC)) ){
     fprintf(log, "out of memory\n");
   }else if( OpenDevice((STRPTR)dev, 0, (struct IORequest *)r, 0) ){
     fprintf(log, "cannot open %s 0\n", dev);
@@ -110,12 +111,11 @@ int main(int argc, char **argv)
     else if( !strcmp(what, "nsdwrite64") ) io(log, r, buf, "NSCMD_TD_WRITE64", NSCMD_TD_WRITE64);
     else if( !strcmp(what, "scsiwrite") ) scsi(log, r, buf);
     else if( !strcmp(what, "read") ) io(log, r, buf, "CMD_READ", CMD_READ);
-    else fprintf(log, "unknown request %s\n", what);
-    fprintf(log, "done\n");
+    else{ fprintf(log, "unknown request %s\n", what); rc = 10; }
+    if( rc!=10 ){ fprintf(log, "done\n"); rc = 0; }
     CloseDevice((struct IORequest *)r);
-    rc = 0;
   }
-  if( buf ) FreeMem(buf, 512);
+  if( buf ) FreeMem(buf, BUFSIZE);
   if( r ) DeleteIORequest((struct IORequest *)r);
   if( port ) DeleteMsgPort(port);
   fclose(log);

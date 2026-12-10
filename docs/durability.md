@@ -61,7 +61,8 @@ writes made during it had failed.
 **The file systems are not at fault: the ROM's `scsi.device` is.** Writing to the device directly
 (`upstream/devprobe.c`) shows that a `CMD_WRITE` the drive fails comes back with `io_Error` 0, on the
 A1200's IDE with `scsi.device` 37.64 (3.0), 40.12 (3.1) and 47.4 (3.2), and on the A3000's SCSI with
-40.12, whether the drive fails the write or has been cut, as in the crash test. A failed read is reported on the A1200, and on the A3000 so is the same failed write sent as `HD_SCSICMD`: the
+40.12. With 40.12, on both machines, the same holds when the drive has been cut, as in the crash test. A failed read is reported on the A1200 (tested with 37.64 and 40.12), and on the A3000 so is the same
+failed write sent as `HD_SCSICMD`: the
 drive's error arrives and `CMD_WRITE` discards it. A file system using `CMD_WRITE` on these drivers
 cannot know that a write failed. On a device that does report the error (Copperline's `copperhf.device`),
 PFS3 (19.2 and 26.0) and SFS both stop at the failed write with their own Retry/Cancel requester, and
