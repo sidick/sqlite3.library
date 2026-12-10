@@ -1,4 +1,11 @@
 # Amiga build with the native cross compiler. The host tests are in Makefile.
+# The generated library files (build/gen) are brought up to date by the host Makefile, which knows what they
+# depend on, whenever this one is read.
+_gen := $(shell $(MAKE) -s -f Makefile gen >&2 || echo failed)
+ifneq ($(_gen),)
+$(error could not generate build/gen)
+endif
+
 TOOLCHAIN ?= /opt/m68k-amigaos-gcc-16.2
 CC        = $(TOOLCHAIN)/bin/m68k-amigaos-gcc
 SIZE      = $(TOOLCHAIN)/bin/m68k-amigaos-size
@@ -65,10 +72,6 @@ clean:
 GEN      = build/gen
 LIBOBJS  = $(B)/lib_main.o $(B)/lib_stack.o $(B)/lib_track.o $(B)/lib_overrides.o $(B)/lib_entries.o \
            $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o $(B)/os_time.o $(B)/sqlite3.o
-
-# The generated files come from the host Makefile.
-$(GEN)/lib_entries.c $(GEN)/lib_entries.h $(GEN)/lib_table.inc $(GEN)/sqlite3.h:
-	$(MAKE) -s -f Makefile gen
 
 $(B)/lib_entries.o: $(GEN)/lib_entries.c src/*.h
 	$(CC) $(CFLAGS) -I$(GEN) -c -o $@ $<

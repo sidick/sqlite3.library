@@ -104,7 +104,7 @@ statements it left, closes its connections with `sqlite3_close_v2()`, which roll
 and releases every lock through the normal path, and drops its base.
 
 Whether a task has gone cannot be told from its address: AmigaOS hands a dead task's address to the next
-one at once (a program started from the same Shell often gets it). So at `Open` the library puts a small
+one at once (a process started a moment later, as `System()` does for each command, often gets it). So at `Open` the library puts a small
 `MemList` on the opener's `tc_MemEntry` list. exec frees that list when the task is removed, so the node
 is on the task's list exactly while it is the same task. Tested on real Kickstart 3.1:
 `test/lib_dead.c` leaves a write transaction open and exits, and the next program finds the database
@@ -112,6 +112,15 @@ free and the write rolled back. (Before the token, it did not: the next process 
 
 Not covered:
 
+- A program run from a Shell that exits *without* `CloseLibrary` (it forgot, or its exit handler did not run).
+  A Shell runs the command in its own process, so the task and the token are still there, and the opener
+  looks alive until that Shell ends. This is the ordinary AmigaOS rule that a program closes what it
+  opens; the reaper is for processes that are killed or crash, and for programs started in a process of
+  their own (`Run`, `System()`, Workbench, a task). Detecting the Shell case would need the command's own
+  identity (`cli_Module`), which is not done.
+- An opener base used by tasks other than the one that opened it: its liveness is the opening task's, so
+  if that task goes the library closes its connections while the others may still be using them. Each
+  task should `OpenLibrary()` for itself.
 - A client killed while *inside* a library call that holds a library-wide mutex. The window is small (the
   table mutex is held only for bookkeeping), and it is the same exposure every shared library using
   semaphores has.

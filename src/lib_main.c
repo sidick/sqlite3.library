@@ -152,8 +152,8 @@ static struct Library *LibOpen(struct Library *base __asm("a6"))
   struct Opener *o;
   m->lib.lib_OpenCnt++;                       /* keeps it from being expunged while we work */
   m->lib.lib_Flags &= ~LIBF_DELEXP;
+  reapDead();                                 /* openers that died since: their locks go now (no lock held) */
   ObtainSemaphore(&gLock);
-  reapDead();                                 /* openers that died since: their locks go now */
   o = (struct Opener *)MakeLibrary((APTR)amilib_vectors, 0, 0, sizeof(struct Opener), 0);
   if( o ){
     if( startup() ){
@@ -227,13 +227,15 @@ static int plantToken(struct Opener *o)
   return 1;
 }
 
-/* Take a live opener's token back. A dead one's went with its task. */
+/* Take a live opener's token back. A dead one's went with its task. The check and the Remove are
+** one Forbid: the owner must not be removed (and the token freed) between them. */
 static void dropToken(struct Opener *o)
 {
-  if( openerAlive(o) ){
-    Forbid();
-    Remove(&o->token->ml.ml_Node);
-    Permit();
+  int mine = 0;
+  Forbid();
+  if( openerAlive(o) ){ Remove(&o->token->ml.ml_Node); mine = 1; }
+  Permit();
+  if( mine ){
     FreeMem(o->payload, 2 * sizeof(ULONG));
     FreeMem(o->token, sizeof(*o->token));
   }
@@ -259,6 +261,7 @@ static void reapDead(void)
     dead = o->next;
     amilib_run(reapThunk, &o->state);
     freeBase(&o->lib);
+    /* No expunge check: whoever called holds an opener of its own, so the count stays above zero. */
     Forbid(); m->lib.lib_OpenCnt--; Permit();
   }
 }

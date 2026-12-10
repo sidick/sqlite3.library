@@ -13,9 +13,10 @@ cp build/amiga/sqlite3.library $MATHLIB $RUN/libs/ && cp build/amiga/abi_client 
 copperline --model A1200 --fast 8M --noaudio --run $RUN/launcher --run-args "--log RunProg:lib.log RunProg:abi_client --then RunProg:lib_dead write RAM:dead.db --then RunProg:lib_dead check RAM:dead.db" \
   --run-stack ${STACK:-262144} --exit-on-return --screenshot-after 400 $RUN/end.png $ROM > /dev/null 2> $RUN/err.txt
 rc=$?
-echo "copperline exit $rc"
 # the log is the client transcript, then the dead-client test
 grep -n "^write: \|^check: " $RUN/lib.log | sed 's/^[0-9]*://'
+[ $rc -eq 0 ] || { echo "copperline did not finish the run (exit $rc)"; exit 1; }
+grep -q "^write: transaction open (rc 0)" $RUN/lib.log || { echo "dead-client test: the writer did not get its transaction open"; exit 1; }
 grep -q "^check: ok" $RUN/lib.log || { echo "dead-client test FAILED"; exit 1; }
 sed -n '1,/^done$/p' $RUN/lib.log > $RUN/client.log
 diff build/host/abi_ref.out $RUN/client.log > $RUN/diff.txt
