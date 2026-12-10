@@ -9,10 +9,10 @@ CPU       = -m68020-60 -msoft-float -noixemul
 CFLAGS    = -Os $(CPU) -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -I$(SQLITE)
 SQLCFLAGS = $(CFLAGS) -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h -w
 
-OBJS = $(B)/sqlite3.o $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o
+OBJS = $(B)/sqlite3.o $(B)/os_time.o $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o
 
 .PHONY: all clean
-all: $(B)/sqlite3 $(B)/amiga_test $(B)/launcher $(B)/slt $(B)/exit_test
+all: $(B)/sqlite3.library $(B)/sqlite3 $(B)/amiga_test $(B)/launcher $(B)/slt $(B)/exit_test
 
 $(B)/sqlite3.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h
 	@mkdir -p $(B)
@@ -58,3 +58,23 @@ $(B)/slt: $(B)/slt-renamed.o $(B)/md5.o $(B)/slt_main.o $(OBJS)
 
 clean:
 	rm -rf build/amiga
+
+# ---- sqlite3.library ------------------------------------------------------------------------
+# Needs build/gen from the host Makefile (make gen). lib_main.o must come first: its first
+# function is the one a program run by mistake executes.
+GEN      = build/gen
+LIBOBJS  = $(B)/lib_main.o $(B)/lib_stack.o $(B)/lib_track.o $(B)/lib_overrides.o $(B)/lib_entries.o \
+           $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o $(B)/os_time.o $(B)/sqlite3.o
+
+$(B)/lib_entries.o: $(GEN)/lib_entries.c src/*.h
+	$(CC) $(CFLAGS) -I$(GEN) -c -o $@ $<
+$(B)/lib_main.o: src/lib_main.c $(GEN)/lib_table.inc src/*.h
+	$(CC) $(CFLAGS) -I$(GEN) -c -o $@ $<
+
+$(B)/sqlite3.library: $(LIBOBJS)
+	$(CC) $(CPU) -nostartfiles -o $@ $(LIBOBJS) -lgcc -lc -lgcc
+	$(SIZE) $@
+
+# The boundary client (test/abi_client.c) against the library, through the generated header.
+$(B)/abi_client: test/abi_client.c $(GEN)/sqlite3.h
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c -lm

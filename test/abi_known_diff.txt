@@ -1,0 +1,8 @@
+36c36
+<   d2 = inf
+---
+>   d2 = 1.7976931348623157e+308
+66c66
+< deserialized: 11 rows, sum inf
+---
+> deserialized: 11 rows, sum 0

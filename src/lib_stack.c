@@ -1,0 +1,150 @@
+/* Running SQLite on a stack of the library's own.
+**
+** Programs started from the Shell have 4 KB of stack unless the user raised it, and SQLite needs
+** more: under 5 KB for ordinary statements, but nesting costs 260 to 510 bytes per level, up to 71 KB
+** at the depth limits (docs/stack.md). Entry points that can go deep (the generated ones marked "deep")
+** call amilib_switch(); if it says so, amilib_run() calls the real function on a library stack.
+**
+** The stacks are blocks of exec memory, kept for reuse: one is in use per task that is inside the
+** library on a short stack, so several tasks can be. A callback that a program supplies runs on the
+** same stack, and a library call made from it sees that and carries on rather than switching again.
+** The switch itself is in assembly: C cannot be trusted to keep its locals off the stack that is
+** being replaced (and GCC 16 has been seen to drop the stores such code depends on).
+*/
+#include "amilib.h"
+
+#ifndef __mc68000__
+/* Host build, for the ABI test: set AMILIB_FORCE_SWITCH to send every deep call through the thunks. */
+#include <stdlib.h>
+int amilib_switch(void){ static int v = -1; if( v<0 ) v = getenv("AMILIB_FORCE_SWITCH")!=0; return v; }
+void amilib_run(void (*fn)(void *), void *arg){ fn(arg); }
+void amilib_stack_free_all(void){}
+#else
+
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <exec/tasks.h>
+#include <exec/execbase.h>
+#include <exec/semaphores.h>
+#include <proto/exec.h>
+
+extern struct ExecBase *SysBase;
+
+#define STACK_MAGIC  0x53514C53UL          /* "SQLS", in the lowest words of a library stack */
+
+/* How much stack a caller must have free for the library not to switch: the library's own stack size
+** and a margin, so a caller that could hold the worst case stays where it is. */
+ULONG amilib_stack_size = 128UL * 1024;
+#define MARGIN       (16UL * 1024)
+#define NESTED_MIN   (16UL * 1024)         /* on a library stack already: switch again only below this */
+
+struct StackBlock {
+  struct StackBlock *next;
+  ULONG size;
+};
+#define HEADER ((ULONG)((sizeof(struct StackBlock) + 15) & ~15UL))
+
+static struct StackBlock *gFree;
+static struct SignalSemaphore gStackLock;
+static int gStackLockInit;
+
+static void lockInit(void)
+{
+  if( !gStackLockInit ){ InitSemaphore(&gStackLock); gStackLockInit = 1; }
+}
+
+static ULONG freeStack(void)
+{
+  struct Task *t = SysBase->ThisTask;
+  char here;
+  return (ULONG)&here - (ULONG)t->tc_SPLower;
+}
+
+static int onLibraryStack(void)
+{
+  ULONG *lower = (ULONG *)SysBase->ThisTask->tc_SPLower;
+  return lower[0]==STACK_MAGIC && lower[1]==(STACK_MAGIC ^ (ULONG)lower);
+}
+
+int amilib_switch(void)
+{
+  ULONG f = freeStack();
+  if( onLibraryStack() ) return f < NESTED_MIN;
+  return f < amilib_stack_size + MARGIN;
+}
+
+static struct StackBlock *takeBlock(void)
+{
+  struct StackBlock *b;
+  lockInit();
+  ObtainSemaphore(&gStackLock);
+  b = gFree;
+  if( b && b->size==amilib_stack_size ) gFree = b->next;
+  else b = 0;
+  ReleaseSemaphore(&gStackLock);
+  if( !b ){
+    b = (struct StackBlock *)AllocMem(HEADER + amilib_stack_size, MEMF_PUBLIC);
+    if( b ){
+      ULONG *lower = (ULONG *)((char *)b + HEADER);
+      b->size = amilib_stack_size;
+      lower[0] = STACK_MAGIC;
+      lower[1] = STACK_MAGIC ^ (ULONG)lower;
+    }
+  }
+  return b;
+}
+
+static void giveBlock(struct StackBlock *b)
+{
+  ObtainSemaphore(&gStackLock);
+  b->next = gFree;
+  gFree = b;
+  ReleaseSemaphore(&gStackLock);
+}
+
+/* Called when the library is expunged, with no one inside it. */
+void amilib_stack_free_all(void)
+{
+  struct StackBlock *b;
+  while( (b = gFree)!=0 ){ gFree = b->next; FreeMem(b, HEADER + b->size); }
+}
+
+/* void amilib_stackcall(void (*fn)(void *), void *arg, struct StackSwapStruct *ss)
+** Swaps to the stack in ss, calls fn(arg) on it and swaps back. StackSwap() is LVO -732; it may use
+** d0, d1, a0 and a1 and leaves the others alone, so fn, arg and ss ride in a2, a3 and d2. */
+void amilib_stackcall(void (*fn)(void *), void *arg, struct StackSwapStruct *ss);
+__asm__(
+  ".text\n"
+  ".even\n"
+  ".globl _amilib_stackcall\n"
+  "_amilib_stackcall:\n"
+  "  movem.l d2/a2-a3/a6,-(sp)\n"
+  "  move.l 20(sp),a2\n"
+  "  move.l 24(sp),a3\n"
+  "  move.l 28(sp),d2\n"
+  "  move.l _SysBase,a6\n"
+  "  move.l d2,a0\n"
+  "  jsr -732(a6)\n"
+  "  move.l a3,-(sp)\n"
+  "  jsr (a2)\n"
+  "  addq.l #4,sp\n"
+  "  move.l _SysBase,a6\n"
+  "  move.l d2,a0\n"
+  "  jsr -732(a6)\n"
+  "  movem.l (sp)+,d2/a2-a3/a6\n"
+  "  rts\n"
+);
+
+void amilib_run(void (*fn)(void *), void *arg)
+{
+  struct StackBlock *b = takeBlock();
+  struct StackSwapStruct ss;
+  if( !b ){ fn(arg); return; }                 /* out of memory: carry on where we are */
+  ss.stk_Lower = (APTR)((char *)b + HEADER);
+  ss.stk_Upper = (ULONG)ss.stk_Lower + b->size;
+  ss.stk_Pointer = (APTR)ss.stk_Upper;
+  amilib_stackcall(fn, arg, &ss);
+  giveBlock(b);
+}
+
+#endif

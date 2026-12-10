@@ -68,14 +68,15 @@ void amilib_sqlite3_vlog(int iErrCode, const char *zFormat, va_list ap)
 /* Global configuration is the library's own, set once when it starts. SQLite
 ** already refuses almost all of it after initialisation; the rest (the log
 ** callback, a pointer into a client that may exit) is refused here. */
-int amilib_vconfig(int op, va_list ap)
+int amilib_vconfig(void *base, int op, va_list ap)
 {
-  (void)op; (void)ap;
+  (void)base; (void)op; (void)ap;
   return SQLITE_MISUSE;
 }
 
 /* SQLite's lifetime belongs to the library, not to any one client. */
-int amilib_shutdown(void)
+int amilib_shutdown(void *base)
 {
+  (void)base;
   return SQLITE_OK;
 }

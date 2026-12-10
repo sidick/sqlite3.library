@@ -4,10 +4,14 @@ CFLAGS  = -O2 -g -std=c99 -D_GNU_SOURCE -Wall -Wno-unused-parameter -Wno-missing
           -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h
 B       = build/host
 
-.PHONY: test-host test-lockmgr test-tsan test-asan clean
-test-host: test-lockmgr $(B)/vfs_test
+.PHONY: test-host test-lockmgr test-localtime test-tsan test-asan clean
+test-host: test-lockmgr test-localtime $(B)/vfs_test
 	$(B)/vfs_test
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) test-abi; else echo 'test-abi skipped: no 68k toolchain at $(TOOLCHAIN)'; fi
+
+test-localtime: test/localtime_test.c src/os_time.c
+	$(CC) -O2 -DAMI_LOCALTIME=ami_localtime -o $(B)/localtime_test test/localtime_test.c src/os_time.c
+	$(B)/localtime_test
 
 test-lockmgr: $(B)/lockmgr_test
 	$(B)/lockmgr_test
@@ -102,17 +106,25 @@ $(B)/lib_entries.o: $(GEN)/.stamp src/*.h
 	$(CC) $(CFLAGS) -I$(GEN) -DSQLITE3_HOST_ABI -c -o $@ $(GEN)/lib_entries.c
 $(B)/lib_overrides.o: src/lib_overrides.c src/*.h
 	$(CC) $(CFLAGS) -c -o $@ src/lib_overrides.c
+$(B)/lib_track.o: src/lib_track.c src/*.h
+	$(CC) $(CFLAGS) -c -o $@ src/lib_track.c
+$(B)/lib_stack.o: src/lib_stack.c src/*.h
+	$(CC) $(CFLAGS) -c -o $@ src/lib_stack.c
 
-$(B)/abi_lowered: $(GEN)/.stamp test/abi_client.c test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/sqlite3.o $(VFSOBJS) src/*.h
+$(B)/abi_lowered: $(GEN)/.stamp test/abi_client.c test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/lib_track.o $(B)/lib_stack.o $(B)/sqlite3.o $(VFSOBJS) src/*.h
 	$(CC) -I$(GEN) $(CFLAGS) -DSQLITE3_HOST_ABI -c -o $(B)/abi_client_lowered.o test/abi_client.c
-	$(CC) $(CFLAGS) -o $@ $(B)/abi_client_lowered.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
+	$(CC) $(CFLAGS) -o $@ $(B)/abi_client_lowered.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/lib_track.o $(B)/lib_stack.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
 
-$(B)/abi_policy: src/*.h test/abi_policy.c test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/sqlite3.o $(VFSOBJS) $(GEN)/.stamp
+$(B)/abi_policy: src/*.h test/abi_policy.c test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/lib_track.o $(B)/lib_stack.o $(B)/sqlite3.o $(VFSOBJS) $(GEN)/.stamp
 	$(CC) -I$(GEN) $(CFLAGS) -DSQLITE3_HOST_ABI -c -o $(B)/abi_policy.o test/abi_policy.c
-	$(CC) $(CFLAGS) -o $@ $(B)/abi_policy.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
+	$(CC) $(CFLAGS) -o $@ $(B)/abi_policy.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/lib_track.o $(B)/lib_stack.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
 
-test-abi: $(B)/abi_ref $(B)/abi_lowered $(B)/abi_policy
+$(B)/track_test: test/track_test.c src/lib_track.c src/amilib.h $(B)/sqlite3.o $(VFSOBJS)
+	$(CC) $(CFLAGS) -o $@ test/track_test.c src/lib_track.c $(VFSOBJS) $(B)/sqlite3.o -lpthread
+
+test-abi: $(B)/track_test $(B)/abi_ref $(B)/abi_lowered $(B)/abi_policy
 	$(B)/abi_policy
+	$(B)/track_test
 	@printf '#include "sqlite3.h"\nvoid f(void){ sqlite3 *db; sqlite3_open(0, &db); }\n' > $(B)/pos.c
 	@printf '#include "sqlite3.h"\nvoid f(void){ sqlite3_auto_extension(0); }\n' > $(B)/neg.c
 	@$(CC) -I$(GEN) -Isrc -DSQLITE3_HOST_ABI -Werror=implicit-function-declaration -fsyntax-only $(B)/pos.c || { echo "abi: the control file does not compile"; exit 1; }
@@ -123,6 +135,8 @@ test-abi: $(B)/abi_ref $(B)/abi_lowered $(B)/abi_policy
 	$(B)/abi_ref > $(B)/abi_ref.out
 	$(B)/abi_lowered > $(B)/abi_lowered.out
 	diff $(B)/abi_ref.out $(B)/abi_lowered.out && echo "abi: transcripts identical ($$(wc -l < $(B)/abi_ref.out) lines)"
+	AMILIB_FORCE_SWITCH=1 $(B)/abi_lowered > $(B)/abi_forced.out
+	diff $(B)/abi_ref.out $(B)/abi_forced.out && echo "abi: identical with every deep call through the stack thunks"
 	@grep -q '^done' $(B)/abi_ref.out
 
 # The committed SFD is the contract: it must be what the generator makes today.
