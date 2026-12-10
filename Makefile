@@ -86,7 +86,7 @@ $(B)/sqlite3-ours: $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c 
 TOOLCHAIN ?= /opt/m68k-amigaos-gcc-16.2
 GEN     = build/gen
 GENIF   = python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interface/entries.txt \
-          --excluded interface/excluded.txt --sfd interface/sqlite3.sfd --defined interface/defined.txt
+          --excluded interface/excluded.txt --sfd $(GEN)/sqlite3.sfd --defined interface/defined.txt
 VFSOBJS = test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c
 
 .PHONY: test-abi check-interface
@@ -98,19 +98,24 @@ $(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt 
 $(B)/abi_ref: test/abi_client.c test/abi_host_init.c $(B)/sqlite3.o $(VFSOBJS) src/*.h
 	$(CC) $(CFLAGS) -o $@ test/abi_client.c test/abi_host_init.c $(VFSOBJS) $(B)/sqlite3.o -lpthread
 
-$(B)/abi_lowered: gen test/abi_client.c test/abi_host_init.c src/lib_overrides.c $(B)/sqlite3.o $(VFSOBJS) src/*.h
-	$(CC) $(CFLAGS) -I$(GEN) -DSQLITE3_HOST_ABI -c -o $(B)/lib_entries.o $(GEN)/lib_entries.c
-	$(CC) $(CFLAGS) -c -o $(B)/lib_overrides.o src/lib_overrides.c
+$(B)/lib_entries.o: $(GEN)/.stamp
+	$(CC) $(CFLAGS) -I$(GEN) -DSQLITE3_HOST_ABI -c -o $@ $(GEN)/lib_entries.c
+$(B)/lib_overrides.o: src/lib_overrides.c src/amilib.h
+	$(CC) $(CFLAGS) -c -o $@ src/lib_overrides.c
+
+$(B)/abi_lowered: $(GEN)/.stamp test/abi_client.c test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/sqlite3.o $(VFSOBJS) src/*.h
 	$(CC) -I$(GEN) $(CFLAGS) -DSQLITE3_HOST_ABI -c -o $(B)/abi_client_lowered.o test/abi_client.c
 	$(CC) $(CFLAGS) -o $@ $(B)/abi_client_lowered.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
 
-$(B)/abi_policy: gen test/abi_policy.c test/abi_host_init.c src/lib_overrides.c $(B)/lib_entries.o $(B)/sqlite3.o $(VFSOBJS)
+$(B)/abi_policy: test/abi_policy.c test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(B)/sqlite3.o $(VFSOBJS) $(GEN)/.stamp
 	$(CC) -I$(GEN) $(CFLAGS) -DSQLITE3_HOST_ABI -c -o $(B)/abi_policy.o test/abi_policy.c
 	$(CC) $(CFLAGS) -o $@ $(B)/abi_policy.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
 
 test-abi: $(B)/abi_ref $(B)/abi_lowered $(B)/abi_policy
 	$(B)/abi_policy
+	@printf '#include "sqlite3.h"\nvoid f(void){ sqlite3 *db; sqlite3_open(0, &db); }\n' > $(B)/pos.c
 	@printf '#include "sqlite3.h"\nvoid f(void){ sqlite3_auto_extension(0); }\n' > $(B)/neg.c
+	@$(CC) -I$(GEN) -Isrc -DSQLITE3_HOST_ABI -Werror=implicit-function-declaration -fsyntax-only $(B)/pos.c || { echo "abi: the control file does not compile"; exit 1; }
 	@if $(CC) -I$(GEN) -Isrc -DSQLITE3_HOST_ABI -Werror=implicit-function-declaration -fsyntax-only $(B)/neg.c 2>/dev/null; then \
 	  echo "abi: a function that is not a vector is still declared in the client header"; exit 1; \
 	else echo "abi: functions that are not vectors are not declared"; fi
@@ -122,21 +127,27 @@ test-abi: $(B)/abi_ref $(B)/abi_lowered $(B)/abi_policy
 # The committed SFD is the contract: it must be what the generator makes today.
 check-interface: gen
 	python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interface/entries.txt --excluded interface/excluded.txt \
-	  --sfd $(GEN)/check.sfd --defined interface/defined.txt
-	diff -u interface/sqlite3.sfd $(GEN)/check.sfd && echo "interface: the SFD is what the lists generate"
-	@for n in $$(grep -o 'SQLITE_DBCONFIG_[A-Z0-9_]*' $(SQLITE)/sqlite3.h | sort -u | grep -v '_MAX$$'); do \
-	  grep -q $$n src/lib_overrides.c || { echo "interface: $$n is not handled in src/lib_overrides.c (add it, or refuse it there on purpose)"; exit 1; }; done
+	  --sfd $(GEN)/check.sfd --defined interface/defined.txt --strict
+	diff -u interface/sqlite3.sfd $(GEN)/check.sfd && echo "interface: the committed SFD is what the lists generate"
+	@for n in $$(sed -n 's/^#define \(SQLITE_DBCONFIG_[A-Z0-9_]*\) .*/\1/p' $(SQLITE)/sqlite3.h | grep -v '_MAX$$'); do \
+	  grep -q "case $$n:" src/lib_overrides.c || { echo "interface: $$n has no case in src/lib_overrides.c (handle it, or refuse it there on purpose)"; exit 1; }; done
+	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) -s check-defined; fi
+
+# After changing entries.txt or the generator: accept the new SFD as the contract.
+.PHONY: update-interface
+update-interface: gen
+	cp $(GEN)/sqlite3.sfd interface/sqlite3.sfd
 
 # The compiler-specific files come from the SFD with the toolchain's sfdc. The
 # client header is compiled for the 68k to prove the inline stubs accept it.
 SFDC = $(TOOLCHAIN)/bin/sfdc --target=m68k-amigaos -q
 .PHONY: gen gen-sfdc test-abi-68k
-gen-sfdc: gen interface/sqlite3.sfd
+gen-sfdc: gen
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/proto $(GEN)/lvo
-	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h interface/sqlite3.sfd
-	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h interface/sqlite3.sfd
-	$(SFDC) --mode=proto  -o $(GEN)/proto/sqlite3.h interface/sqlite3.sfd
-	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i interface/sqlite3.sfd
+	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h $(GEN)/sqlite3.sfd
+	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
+	$(SFDC) --mode=proto  -o $(GEN)/proto/sqlite3.h $(GEN)/sqlite3.sfd
+	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i $(GEN)/sqlite3.sfd
 
 test-abi-68k: gen gen-sfdc
 	$(TOOLCHAIN)/bin/m68k-amigaos-gcc -noixemul -m68020-60 -msoft-float -Os -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc \

@@ -35,6 +35,7 @@ import re
 import sys
 
 LOWER64 = {"sqlite3_int64", "sqlite_int64", "sqlite3_uint64", "sqlite_uint64"}
+INT32_TYPEDEFS = {"size_t", "uint32_t", "int32_t", "u32", "i32", "u16", "u8", "uint16_t", "uint8_t"}  # fit a data register
 POINTER_TYPEDEFS = {"sqlite3_filename"}   # typedefs of pointers: they take address registers
 BUILTIN = {"unsigned", "signed", "long", "short", "int", "char", "double", "float", "void"}
 QUALIFIERS = {"const", "struct", "unsigned", "signed", "long", "short", "volatile"}
@@ -209,10 +210,10 @@ def check_by_value(f):
         if p.fnptr or "*" in p.ctype:
             continue
         toks = set(re.findall(r"\w+", p.ctype)) - {"const", "volatile"}
-        known = BUILTIN | LOWER64 | POINTER_TYPEDEFS | {"va_list"}
+        known = BUILTIN | LOWER64 | POINTER_TYPEDEFS | INT32_TYPEDEFS | {"va_list"}
         if not toks <= known:
-            sys.exit("genif: %s takes %s by value; add it to POINTER_TYPEDEFS or LOWER64 if it is "
-                     "a pointer or a 64-bit integer, otherwise the boundary cannot carry it"
+            sys.exit("genif: %s takes %s by value; add it to POINTER_TYPEDEFS (a pointer), LOWER64 (a 64-bit integer) or "
+                     "INT32_TYPEDEFS (32 bits or less); otherwise the boundary cannot carry it"
                      % (f.name, p.ctype))
 
 
@@ -287,6 +288,7 @@ def main():
     ap.add_argument("--defined")
     ap.add_argument("--out")
     ap.add_argument("--update", action="store_true")
+    ap.add_argument("--strict", action="store_true", help="warnings are errors")
     a = ap.parse_args()
 
     raw, funcs = parse_header(a.header)
@@ -314,6 +316,8 @@ def main():
             print("genif: %s is in both entries.txt and excluded.txt" % n, file=sys.stderr)
             bad = True
         if defined is not None and n in entry_of and entry_of[n].f.name not in defined:
+            if a.strict:
+                bad = True
             print("genif: warning: %s is a frozen vector but this build does not compile it in; "
                   "the library will not link until it is provided" % n, file=sys.stderr)
     for n in manifest:
@@ -382,6 +386,7 @@ def sfd_line(e):
 
 
 def write_sfd(path, ents):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w") as fh:
         fh.write("==id $Id: sqlite3.sfd $\n==base _SQLite3Base\n==basetype struct Library *\n")
         fh.write("==libname sqlite3.library\n==include <sqlite3.h>\n==bias 30\n")
