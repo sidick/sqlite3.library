@@ -144,19 +144,19 @@ int main(void)
   ** connection to read it. (chmod does not stop root, so the failure is not tested then.) */
   if( geteuid()==0 ) printf("track: skipping the failed-recovery case under root\n");
   else{
-  fresh(path);
-  leaveWriting(base, path, "delete");
-  amilib_reap(&gState, 1);
-  CHECK(amilib_recover_pending());
-  chmod(path, 0);
-  amilib_recover();
-  CHECK(!amilib_recover_pending());
-  chmod(path, 0644);
-  { sqlite3 *o;
-    CHECK(sqlite3_open(path, &o)==SQLITE_OK);
-    CHECK(scalar(o, "SELECT count(*) FROM t")==10);       /* the next opener rolls it back */
-    sqlite3_close(o); }
-  checkRecovered(path, "recovery failed, then the next opener");
+    fresh(path);
+    leaveWriting(base, path, "delete");
+    amilib_reap(&gState, 1);
+    CHECK(amilib_recover_pending());
+    chmod(path, 0);
+    amilib_recover();
+    CHECK(!amilib_recover_pending());
+    chmod(path, 0644);
+    { sqlite3 *o;
+      CHECK(sqlite3_open(path, &o)==SQLITE_OK);
+      CHECK(scalar(o, "SELECT count(*) FROM t")==10);       /* the next opener rolls it back */
+      sqlite3_close(o); }
+    checkRecovered(path, "recovery failed, then the next opener");
   }
 
   /* dead, and its database deleted before recovery, the journal left: nothing to do */
@@ -169,7 +169,7 @@ int main(void)
     unlink(path);
     amilib_recover();
     CHECK(!amilib_recover_pending());
-    CHECK(access(path, 0)!=0);                            /* not recreated from its journal */
+    CHECK(access(path, F_OK)!=0);                         /* not recreated from its journal */
     unlink(journal); }
 
   /* dead, PERSIST: the journal is kept but zeroed by the rollback, so it no longer counts */

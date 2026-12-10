@@ -119,7 +119,7 @@ static void queueRecover(sqlite3_filename path)
   Recover *r = (Recover *)sqlite3_malloc(sizeof(*r));
   sqlite3_mutex *m = listMutex();
   const char *z = sqlite3_filename_journal(path);   /* the name SQLite gave it */
-  if( !z || !r ){ sqlite3_free(r); return; }        /* then the next connection to read it recovers it */
+  if( !z || !z[0] || !r ){ sqlite3_free(r); return; }        /* then the next connection to read it recovers it */
   r->path = sqlite3_mprintf("%s", path);
   r->journal = sqlite3_mprintf("%s", z);
   if( !r->path || !r->journal ){ sqlite3_free(r->path); sqlite3_free(r->journal); sqlite3_free(r); return; }
@@ -192,10 +192,11 @@ static int journalExists(const char *journal)
 }
 
 /* Roll back what dead writers left, by opening each database with a connection of the library's own: SQLite
-** finds the journal hot and rolls it back, as after a crash. No other connection can be reading it at the
-** time (a journal is only made hot under an exclusive lock, which the dead writer held until abandoned).
-** Each is tried once. If that fails (another connection was rolling the same journal back, memory ran out,
-** the disk has gone), the next connection to read the database rolls it back, as SQLite always does. Called with no library locks held, after every dead opener found in the pass has been abandoned. */
+** finds the journal hot and rolls it back, as after a crash. Between the dead writer's locks going and this,
+** another connection may have opened the database and done the same: then the journal has gone, or this
+** one is refused. Each is tried once. If that fails (refused, out of memory, the disk has gone), the next
+** connection to read the database rolls it back, as SQLite always does. Called with no library locks
+** held, after every dead opener found in the pass has been abandoned. */
 void amilib_recover(void)
 {
   sqlite3_mutex *m = listMutex();
