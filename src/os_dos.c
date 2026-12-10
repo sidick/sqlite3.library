@@ -179,10 +179,25 @@ int os_open(const char *zFull, int rw, int create, int excl, OsFile **pp, sqlite
   return OS_OK;
 }
 
+/* A failed upgrade (os_reopen_rw) can leave the handle gone: another program took the file in the moment
+** it was unheld, and then still had it when we tried to get our hold back. Every call below first tries
+** to get the hold again, so the file recovers once that program lets go. Returns non-zero if it cannot. */
+static int revive(OsFile *f){
+  BPTR lock, fh;
+  if( f->fh ) return 0;
+  lock = Lock((STRPTR)f->path, f->rw ? EXCLUSIVE_LOCK : SHARED_LOCK);
+  if( !lock ) return 1;
+  fh = OpenFromLock(lock);
+  if( !fh ){ UnLock(lock); return 1; }
+  f->fh = fh;
+  f->pos = 0;
+  return 0;
+}
+
 int os_filesize(OsFile *f, sqlite3_int64 *pSize){
   struct FileInfoBlock *fib;
   int rc = OS_IO;
-  if( !f->fh ) return OS_IO;
+  if( revive(f) ) return OS_IO;
   fib = AllocDosObject(DOS_FIB, 0);
   if( fib ){
     if( ExamineFH(f->fh, fib) ){ *pSize = fib->fib_Size; rc = OS_OK; }
@@ -229,7 +244,7 @@ int os_reopen_rw(OsFile *f, sqlite3_int64 *pSize){
 }
 
 static int seek_to(OsFile *f, sqlite3_int64 off){
-  if( !f->fh ) return OS_IO;
+  if( revive(f) ) return OS_IO;
   if( f->pos != (LONG)off ){
     if( Seek(f->fh, (LONG)off, OFFSET_BEGINNING) < 0 ){ f->pos = -1; return OS_IO; }
     f->pos = (LONG)off;
@@ -265,21 +280,15 @@ int os_write(OsFile *f, const void *buf, int n, sqlite3_int64 off){
 }
 
 int os_truncate(OsFile *f, sqlite3_int64 size){
-  struct FileInfoBlock *fib;
+  sqlite3_int64 now;
   LONG r;
-  int rc = OS_IO;
-  if( !f->fh ) return OS_IO;
+  if( revive(f) ) return OS_IO;
   f->pos = -1;
   SetIoErr(0);
   r = SetFileSize(f->fh, (LONG)size, OFFSET_BEGINNING);
   if( r < 0 || IoErr() == ERROR_ACTION_NOT_KNOWN ) return OS_IO;
   /* Some handlers that do not implement it still report success, so look at the result. */
-  fib = AllocDosObject(DOS_FIB, 0);
-  if( fib ){
-    if( ExamineFH(f->fh, fib) && fib->fib_Size == (LONG)size ) rc = OS_OK;
-    FreeDosObject(DOS_FIB, fib);
-  }
-  return rc;
+  return (os_filesize(f, &now) == OS_OK && now == size) ? OS_OK : OS_IO;
 }
 
 /* dos.library's Flush() only empties the handle's own buffer. The file system flushes when it is
@@ -294,7 +303,7 @@ int os_truncate(OsFile *f, sqlite3_int64 size){
 ** I/O error unless it is "packet not known", which a handler lacking the packet cannot do better than. */
 int os_sync(OsFile *f, int full){
   struct FileHandle *fh;
-  if( !f->fh ) return OS_IO;
+  if( revive(f) ) return OS_IO;
   fh = (struct FileHandle *)BADDR(f->fh);
   if( fh && fh->fh_Type ){
     LONG res;
@@ -411,12 +420,13 @@ sqlite3_int64 os_time_ms(void){
 void os_random(int n, unsigned char *z){
   static ULONG counter;
   struct DateStamp ds;
-  ULONG x;
+  ULONG x, c;
   DateStamp(&ds);
+  Forbid(); c = ++counter; Permit();                  /* tasks must not read the same count */
   /* SQLite uses this once, to seed its own generator, so it only has to differ between runs and between
   ** tasks. The clock ticks at 50 Hz, so add what changes faster: the task switch and idle counts. */
   x = (ULONG)ds.ds_Days * 2654435761UL ^ (ULONG)ds.ds_Minute * 40503UL ^ (ULONG)ds.ds_Tick * 69069UL
-      ^ (ULONG)FindTask(0) ^ (++counter * 2246822519UL)
+      ^ (ULONG)FindTask(0) ^ (c * 2246822519UL)
       ^ (ULONG)SysBase->DispCount * 3266489917UL ^ (ULONG)SysBase->IdleCount * 668265263UL
       ^ (ULONG)SysBase->Elapsed * 374761393UL;
   if( x == 0 ) x = 0x9E3779B9UL;                      /* xorshift never leaves zero */

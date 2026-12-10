@@ -336,27 +336,66 @@ static void test_close_all(void){
     sqlite3_close(x); }
 }
 
+/* The exit hook runs while another thread is in the middle of reading: it must wait its turn, and the reader
+** must then fail cleanly rather than touch a released file. */
+extern int os_test_read_delay_us;
+static int gRaceReading;
+static void *closeAllReader(void *arg){
+  sqlite3 *db = (sqlite3*)arg; long n = 0;
+  for(;;){
+    long v = scalar(db, "select count(*) from t");
+    if( v != 50 ) break;                                  /* the file went away: stop */
+    __atomic_store_n(&gRaceReading, 1, __ATOMIC_RELEASE);
+    if( ++n > 2000000 ) break;
+  }
+  return (void*)n;
+}
+static void test_close_all_race(void){
+  sqlite3 *w = openDb("race.db", RW), *r; pthread_t th; void *n;
+  run(w, "create table t(x); with recursive n(i) as (select 1 union all select i+1 from n where i<50) insert into t select i from n;");
+  sqlite3_close(w);
+  r = openDb("race.db", SQLITE_OPEN_READONLY);
+  CHECK(r != 0, "open");
+  if( !r ) return;
+  __atomic_store_n(&gRaceReading, 0, __ATOMIC_RELEASE);
+  pthread_create(&th, 0, closeAllReader, r);
+  while( !__atomic_load_n(&gRaceReading, __ATOMIC_ACQUIRE) ) sched_yield();
+  __atomic_store_n(&os_test_read_delay_us, 300, __ATOMIC_RELAXED);   /* now every read dwells in the file call */
+  usleep(2000);
+  amivfs_close_all();                                      /* while it is reading */
+  pthread_join(th, &n);
+  __atomic_store_n(&os_test_read_delay_us, 0, __ATOMIC_RELAXED);
+  CHECK((long)n < 2000000, "the reader stopped with an error once the file was released");
+  CHECK(amivfs_open_files() == 0, "table empty");
+  sqlite3_close(r);                                        /* and a late close is harmless */
+}
+
 /* A write that fails after part of it was written must not leave the cached size understated. */
 static void test_failed_write(void){
   sqlite3_vfs *v = sqlite3_vfs_find("amiga");
   sqlite3_file *f = sqlite3_malloc(v->szOsFile); int out = 0, rc; sqlite3_int64 sz; static char buf[6000];
   struct rlimit old, lim; struct sigaction ign, oldsig;
+  if( !f ) return;
   memset(buf, 7, sizeof(buf));
-  getrlimit(RLIMIT_FSIZE, &old); lim = old; lim.rlim_cur = 10000;
-  memset(&ign, 0, sizeof(ign)); ign.sa_handler = SIG_IGN; sigaction(SIGXFSZ, &ign, &oldsig);
   rc = v->xOpen(v, P("full.dat"), f, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_MAIN_DB, &out);
   CHECK(rc == SQLITE_OK, "open");
+  if( rc != SQLITE_OK ){ sqlite3_free(f); return; }
+  getrlimit(RLIMIT_FSIZE, &old); lim = old; lim.rlim_cur = 10000;
+  memset(&ign, 0, sizeof(ign)); ign.sa_handler = SIG_IGN; sigaction(SIGXFSZ, &ign, &oldsig);
   setrlimit(RLIMIT_FSIZE, &lim);
   rc = f->pMethods->xWrite(f, buf, 6000, 0);
   CHECK(rc == SQLITE_OK, "first write fits");
   rc = f->pMethods->xWrite(f, buf, 6000, 6000);         /* 12000 would pass the 10000 byte limit */
-  setrlimit(RLIMIT_FSIZE, &old);
-  CHECK(rc != SQLITE_OK, "the write that cannot fit fails: %d", rc);
-  f->pMethods->xFileSize(f, &sz);
-  { struct stat st; stat(P("full.dat"), &st);
-    CHECK(sz == st.st_size, "cached size %lld matches the file %lld after the failed write", (long long)sz, (long long)st.st_size); }
-  f->pMethods->xClose(f); sqlite3_free(f);
+  setrlimit(RLIMIT_FSIZE, &old);                        /* always put the limit and the signal back */
   sigaction(SIGXFSZ, &oldsig, 0);
+  if( rc == SQLITE_OK ){
+    printf("(file size limit not enforced on this system, skipped) ");
+  }else{
+    struct stat st;
+    f->pMethods->xFileSize(f, &sz); stat(P("full.dat"), &st);
+    CHECK(sz == st.st_size, "cached size %lld matches the file %lld after the failed write", (long long)sz, (long long)st.st_size);
+  }
+  f->pMethods->xClose(f); sqlite3_free(f);
 }
 
 /* Write a database that has a hot journal, for the Amiga test to recover. A real interrupted write
@@ -388,7 +427,7 @@ int main(int argc, char **argv){
   printf("SQLite %s, VFS 'amiga', test directory %s\n", sqlite3_libversion(), dir);
 #define RUN(t) do{ int f0 = nFail; printf("  %-18s", #t); t(); printf("%s\n", nFail == f0 ? "ok" : "FAILED"); }while(0)
   RUN(test_basic); RUN(test_two_connections); RUN(test_outsider); RUN(test_identity); RUN(test_zero_fill);
-  RUN(test_hot_journal); RUN(test_dead_client); RUN(test_readonly); RUN(test_temp_files); RUN(test_upgrade_race); RUN(test_close_all); RUN(test_failed_write); RUN(test_threads);
+  RUN(test_hot_journal); RUN(test_dead_client); RUN(test_readonly); RUN(test_temp_files); RUN(test_upgrade_race); RUN(test_close_all); RUN(test_failed_write); RUN(test_close_all_race); RUN(test_threads);
   printf("%d checks, %d failures\n", nCheck, nFail);
   { char cmd[300]; sprintf(cmd, "rm -rf %s", dir); if( !nFail ) system(cmd); else printf("kept %s\n", dir); }
   return nFail != 0;

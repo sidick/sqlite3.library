@@ -75,8 +75,10 @@ int os_reopen_rw(OsFile *f, sqlite3_int64 *pSize){
   f->rw = 1;
   return os_filesize(f, pSize);
 }
+int os_test_read_delay_us;      /* tests only: dwell inside a read, so a race with it is likely to be hit */
 int os_read(OsFile *f, void *buf, int n, sqlite3_int64 off, int *pGot){
-  int got = 0;
+  int got = 0, d = __atomic_load_n(&os_test_read_delay_us, __ATOMIC_RELAXED);
+  if( d ) usleep(d);
   while( got < n ){
     ssize_t r = pread(f->fd, (char*)buf + got, n - got, off + got);
     if( r < 0 ) return OS_IO;
