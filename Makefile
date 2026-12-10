@@ -226,3 +226,5 @@ test-abi-volamos: gen-sfdc $(B)/abi_ref
 	    && echo "abi: stack setting '$$v': $$out" || { echo "abi: stack setting '$$v': $$out"; exit 1; }; done
 	@printf 4M > build/venv/sqlite3/stack; out=$$(cd build && volamos --cpu 68020 --ram 3M --stack 4096 --libs-dir vlib -V ENV:venv amiga/stack_setting 100 128) \
 	  && echo "abi: stack setting '4M' with 3 MB of memory falls back to the default: $$out" || { echo "abi: stack setting fallback: $$out"; exit 1; }
+	@out=$$(cd build && volamos --cpu 68020 --ram 3M --stack 1M --libs-dir vlib -V ENV:venv amiga/stack_setting 900 1024) \
+	  && echo "abi: ... and a caller with 1 MB of its own stays on it: $$out" || { echo "abi: stack setting fallback, big caller: $$out"; exit 1; }

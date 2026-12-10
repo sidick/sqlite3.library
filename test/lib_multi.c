@@ -106,10 +106,13 @@ int main(int argc, char **argv)
   if( !(SQLite3Base = OpenLibrary("sqlite3.library", LIB_VERSION)) ){ printf("cannot open sqlite3.library\n"); return 20; }
   DeleteFile((STRPTR)argv[2]);
   DeleteFile((STRPTR)CRASH_FILE);
-  if( (i = sqlite3_open(argv[2], &db))!=SQLITE_OK ){ printf("cannot open %s: %d\n", argv[2], i); return 21; }
+  for(i=0; i<n; i++){ snprintf(args, sizeof args, "RAM:w%d.log", i); DeleteFile((STRPTR)args); }
+  if( (i = sqlite3_open(argv[2], &db))!=SQLITE_OK ){
+    printf("cannot open %s: %d\n", argv[2], i); sqlite3_close(db); CloseLibrary(SQLite3Base); return 21;
+  }
   sqlite3_busy_timeout(db, 60000);
   if( sqlite3_exec(db, "CREATE TABLE c(n); INSERT INTO c VALUES(0); CREATE TABLE log(w, i); CREATE TABLE done(w, busy)", 0, 0, 0) ){
-    printf("setup failed: %s\n", sqlite3_errmsg(db)); return 21;
+    printf("setup failed: %s\n", sqlite3_errmsg(db)); sqlite3_close(db); CloseLibrary(SQLite3Base); return 21;
   }
   if( crash ){                                  /* it goes first and dies holding the write lock */
     FILE *f; int rc = -1, rc2 = -1, open = 0;
@@ -130,7 +133,8 @@ int main(int argc, char **argv)
   }
   for(waited=0; waited<WAIT_S*2 && scalar(db, "SELECT count(*) FROM done WHERE w<99") < started; waited++) Delay(25);
   printf("waited %d.%d s\n", waited/2, waited%2*5);
-  for(i=0; i<n; i++){
+  if( started<n ) printf("only %d of %d workers started\n", started, n);
+  for(i=0; i<started; i++){
     char *q = sqlite3_mprintf("SELECT count(*) FROM log WHERE w=%d", i);
     long c = scalar(db, q);
     sqlite3_free(q);
