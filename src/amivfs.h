@@ -21,6 +21,15 @@ void amivfs_set_reaper(void (*xReap)(void));
 */
 void amivfs_close_all(void);
 
+/*
+** Release one file of a connection that will never be used or closed again (a dead client's, which the
+** library abandons rather than close: closing would call into the client's unloaded code). Its locks
+** are dropped and the file let go of, as xClose would, without SQLite knowing: an open transaction is
+** not rolled back, its journal stays on disk for the next opener to recover. Does nothing for a file
+** that is not one of this VFS's, or is already closed.
+*/
+void amivfs_abandon(sqlite3_file *f);
+
 /* For tests: number of files currently open in the table. */
 int amivfs_open_files(void);
 

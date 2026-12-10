@@ -582,6 +582,10 @@ int amivfs_register(int makeDefault){
 
 void amivfs_set_reaper(void (*xReap)(void)){ gReap = xReap; }
 
+void amivfs_abandon(sqlite3_file *f){
+  if( f && f->pMethods == &gIoMethods ) amiClose(f);   /* closing twice is harmless: amiClose clears p->e */
+}
+
 void amivfs_close_all(void){
   sqlite3_mutex *g = table_mutex();
   sqlite3_mutex_enter(g);

@@ -111,9 +111,32 @@ with a journal on disk.
 `sqlite3.library` finds dead clients by looking. Each `OpenLibrary()` gets its own base (`src/lib_main.c`),
 recording the task that opened it and the connections it made (`src/lib_track.c`). Two things make the
 library look: every `Open`, and any lock request that is refused as busy (`amiLock` calls a hook with no
-library lock held, then tries once more). For each opener whose task has gone, the library finalizes the
-statements it left, closes its connections with `sqlite3_close_v2()`, which rolls back an open transaction
-and releases every lock through the normal path, and drops its base.
+library lock held, then tries once more). For each opener whose task has gone, the library abandons the
+connections it left (below) and drops its base.
+
+**Abandoned, not closed.** Closing a connection calls into the client: the `xDestroy` of a function,
+collation or module it registered, the destructor of a value it bound to a statement it left unfinalized,
+a virtual table's `xDisconnect`. A dead client's code has been unloaded, so on real Kickstart 3.1 that
+crashed the next program to use the library (`test/lib_dead.c` leaves such destructors behind; with the
+old close, the program after it failed with an address error). So the reaper does not close a dead
+client's connections or finalize its statements, and none of its code is called (`abandon` in
+`src/lib_track.c`):
+
+1. Its database and journal files are released underneath SQLite (`amivfs_abandon`): its locks are
+   dropped and the library's hold on the files let go, as a close would.
+2. A write it left open is not rolled back by it. Its journal stays on disk, and the reaper at once opens
+   each such database with a connection of its own, so SQLite rolls the journal back as it would after a
+   crash. Read-only programs that come later never meet a journal they could not roll back.
+3. The connection's memory, and whatever the client's destructors would have freed, stay allocated: the
+   connection's until the library is expunged, the client's until the machine is reset, as for anything
+   else a killed Amiga program leaves. A virtual table that held its own file open leaves that open.
+
+One exception: a write under `journal_mode=MEMORY` or `OFF` has nothing on disk to roll back from, and
+pages may already have reached the file. Such a connection is rolled back in memory first, which runs the
+client's code only if one of its own virtual tables took part in the write.
+
+A program that calls `CloseLibrary` with connections still open is alive, its code loaded: those close
+through the ordinary path, statements finalized and `sqlite3_close_v2()` rolling back.
 
 Whether a task has gone cannot be told from its address: AmigaOS hands a dead task's address to the next
 one at once (a process started a moment later, as `System()` does for each command, often gets it). So at `Open` the library puts a small
@@ -129,17 +152,14 @@ the ready list would then find a live task on neither and close its connections 
 another begins a write and exits without closing anything. All the writes must arrive, none of the dead
 one's, and the file must pass `integrity_check` (`tools/test-lib-on-amigaos.sh`, on Kickstart 3.1).
 
-Before closing a connection it reaps, the library clears its hooks (trace, commit, rollback, update,
-progress, busy, authorizer, collation-needed): closing rolls back an open transaction, which would call the
-rollback hook, and a dead client's code has been unloaded.
+Before closing or abandoning a connection, the library clears its hooks (trace, commit, rollback, update,
+progress, busy, authorizer, collation-needed): a rollback, in memory or by closing, would call the rollback
+hook.
 
 Not covered:
 
-- Destructors of a dead client. SQLite calls them when the connection closes, and they cannot be cleared
-  without being called: the `xDestroy` of a function, collation or module the client registered, the
-  destructor of a value it bound to a statement left unfinalized, and a virtual table's `xDisconnect`. If
-  the client registered any of these and then died without closing, the reaper calls into its unloaded
-  code. (`SQLITE_STATIC` and `SQLITE_TRANSIENT` bindings and plain `sqlite3_create_function()` are safe.)
+- A dead client's own virtual table taking part in a write under `journal_mode=MEMORY` or `OFF`: the
+  rollback in memory calls its `xRollback` (above).
 - A program run from a Shell that exits *without* `CloseLibrary` (it forgot, or its exit handler did not run).
   A Shell runs the command in its own process, so the task and the token are still there, and the opener
   looks alive until that Shell ends. This is the ordinary AmigaOS rule that a program closes what it
@@ -154,8 +174,8 @@ Not covered:
   semaphores has.
 - `sqlite3_close_v2()` with statements still open, followed by the client dying: SQLite keeps the
   connection as a "zombie" until the last statement is finalized, and the library no longer tracks it, so
-  its locks stay. Blob handles and backups left open keep a connection a zombie in the same way. A
-  client that uses `close_v2` that way should finalize before it exits.
+  its locks stay. A client that uses `close_v2` that way should finalize before it exits. (A dead client's
+  blob handles and backups are no longer a problem: its connections are abandoned, not closed.)
 - Memory a client allocated with `sqlite3_malloc()` and never freed stays allocated until the library is
   expunged.
 

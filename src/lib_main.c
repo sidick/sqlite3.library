@@ -248,11 +248,13 @@ static void dropToken(struct Opener *o)
   }
 }
 
-static void reapThunk(void *st){ amilib_reap((OpenerState *)st); }
+static void reapThunk(void *st){ amilib_reap((OpenerState *)st, 0); }
+static void reapDeadThunk(void *st){ amilib_reap((OpenerState *)st, 1); }
 static void shutdownThunk(void *unused){ amivfs_close_all(); sqlite3_shutdown(); }
 
 /* A program that is killed closes nothing and never calls CloseLibrary. Find openers whose task
-** has gone, close their connections (rolling back, releasing the locks) and drop their bases.
+** has gone, abandon their connections (releasing the locks; a write left open is rolled back from its
+** journal) and drop their bases.
 ** Called when a lock is refused and at every Open, with no library lock held. */
 static void reapDead(void)
 {
@@ -266,7 +268,7 @@ static void reapDead(void)
   while( (o = dead)!=0 ){
     struct Master *m = o->master;
     dead = o->next;
-    amilib_run(reapThunk, &o->state);
+    amilib_run(reapDeadThunk, &o->state);
     freeBase(&o->lib);
     /* No expunge check: the count cannot reach zero here. The caller is either an opener (the hook) or
     ** has just counted itself (Open), and an opener is only counted down by being found in the list. */

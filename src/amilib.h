@@ -55,6 +55,6 @@ typedef struct Tracked Tracked;
 typedef struct OpenerState { int unused; } OpenerState;   /* an opener's identity; its connections are in lib_track.c's list */
 OpenerState *amilib_state(void *base);        /* defined by the platform: lib_main.c, or the host stub */
 int amilib_tracked(OpenerState *st);
-void amilib_reap(OpenerState *st);            /* close every connection an opener left open */
+void amilib_reap(OpenerState *st, int dead);  /* close (or, dead, abandon) every connection an opener left open */
 
 #endif
