@@ -51,15 +51,18 @@ static int classify(int e){
   }
 }
 
-/* Tests only: opens, upgrades and closes of a path containing os_test_slow_name dwell os_test_slow_us first,
-** as on a slow device, counting in os_test_slow_entered as each one starts. */
+/* Tests only: opens, upgrades and closes of a file whose leaf name is os_test_slow_name dwell os_test_slow_us
+** first, as on a slow device. os_test_slow_entered counts them as they start; os_test_slow_inside is how many
+** are dwelling now. */
 const char *os_test_slow_name;
-int os_test_slow_us, os_test_slow_entered;
+int os_test_slow_us, os_test_slow_entered, os_test_slow_inside;
 static void dwell(const char *path){
-  const char *n = __atomic_load_n(&os_test_slow_name, __ATOMIC_ACQUIRE);
-  if( n && strstr(path, n) ){
+  const char *n = __atomic_load_n(&os_test_slow_name, __ATOMIC_ACQUIRE), *leaf = strrchr(path, '/');
+  if( n && !strcmp(leaf ? leaf + 1 : path, n) ){
+    __atomic_add_fetch(&os_test_slow_inside, 1, __ATOMIC_ACQ_REL);
     __atomic_add_fetch(&os_test_slow_entered, 1, __ATOMIC_ACQ_REL);
     usleep(__atomic_load_n(&os_test_slow_us, __ATOMIC_RELAXED));
+    __atomic_sub_fetch(&os_test_slow_inside, 1, __ATOMIC_ACQ_REL);
   }
 }
 

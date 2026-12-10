@@ -372,13 +372,16 @@ static void test_close_all_race(void){
 }
 
 /* Opening, upgrading and closing a file are done outside the table mutex (amivfs.c, wait_for): while they
-** dwell on a slow device, work on other files goes on, and a second open of the same name waits and shares. */
+** dwell on a slow device, work on other files goes on, and a second open of the same name waits and shares.
+** Each of those calls takes a second here; the work on another file must take under half that. */
 extern const char *os_test_slow_name;
-extern int os_test_slow_us, os_test_slow_entered;
+extern int os_test_slow_us, os_test_slow_entered, os_test_slow_inside;
+static int slowInside(void){ return __atomic_load_n(&os_test_slow_inside, __ATOMIC_ACQUIRE); }
 static long nowMs(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000L + t.tv_nsec / 1000000; }
-typedef struct { char path[400]; int flags; sqlite3 *db; int rc; } SlowOpen;   /* path: P() is not thread-safe */
+typedef struct { char path[400]; int flags; sqlite3 *db; int rc, during; } SlowOpen;   /* path: P() is not thread-safe */
 static void *slowOpen(void *arg){
   SlowOpen *s = (SlowOpen*)arg;
+  s->during = slowInside();                                /* another slow call was under way as this began */
   s->rc = sqlite3_open_v2(s->path, &s->db, s->flags, "amiga");
   return 0;
 }
@@ -398,29 +401,34 @@ static long otherWork(void){
 }
 static void test_slow_open(void){
   SlowOpen a = { "", RW }, b = { "", SQLITE_OPEN_READWRITE }, m = { "", SQLITE_OPEN_READWRITE };
-  pthread_t ta, tb; sqlite3 *c = 0, *r = 0; long ms; int rc;
+  pthread_t ta, tb; sqlite3 *c = 0, *r = 0; long ms; int rc, n0, during;
   sqlite3 *w = openDb("slow.db", RW);
   snprintf(a.path, sizeof(a.path), "%s", P("slow.db")); strcpy(b.path, a.path);
   snprintf(m.path, sizeof(m.path), "%s", P("slowmissing.db"));
   run(w, "create table t(x); insert into t values(1)"); sqlite3_close(w);
   otherWork();
-  __atomic_store_n(&os_test_slow_us, 400000, __ATOMIC_RELAXED);
-  __atomic_store_n(&os_test_slow_name, "slow", __ATOMIC_RELEASE);
+  __atomic_store_n(&os_test_slow_us, 1000000, __ATOMIC_RELAXED);
+  __atomic_store_n(&os_test_slow_name, "slow.db", __ATOMIC_RELEASE);
 
+  n0 = __atomic_load_n(&os_test_slow_entered, __ATOMIC_ACQUIRE);
   startSlow(&ta, slowOpen, &a);                            /* a is opening slow.db... */
   pthread_create(&tb, 0, slowOpen, &b);                    /* ...b opens it too, and must wait for a */
   ms = otherWork();
-  CHECK(ms < 200, "a write on another file while one is opening: %ld ms (the open takes 400)", ms);
+  CHECK(ms < 500, "a write on another file while one is opening: %ld ms (the open takes 1000)", ms);
   pthread_join(ta, 0); pthread_join(tb, 0);
   CHECK(a.rc == SQLITE_OK && b.rc == SQLITE_OK, "both opened: %d %d", a.rc, b.rc);
-  CHECK(amivfs_open_files() == 1, "and share one open file: %d", amivfs_open_files());
+  CHECK(b.during, "the second began while the first was opening");
+  CHECK(__atomic_load_n(&os_test_slow_entered, __ATOMIC_ACQUIRE) - n0 == 1, "and did not open the file again");
+  CHECK(amivfs_open_files() == 1, "they share one open file: %d", amivfs_open_files());
   CHECK(scalar(b.db, "select count(*) from t") == 1, "the second reads it");
 
   sqlite3_close(a.db);                                     /* b still uses it: no file call */
   startSlow(&tb, slowClose, b.db);                         /* b closes the file, slowly... */
   ms = otherWork();
-  CHECK(ms < 200, "a write on another file while one is closing: %ld ms", ms);
+  CHECK(ms < 500, "a write on another file while one is closing: %ld ms", ms);
+  during = slowInside();
   rc = sqlite3_open_v2(a.path, &c, SQLITE_OPEN_READWRITE, "amiga");   /* ...while c opens it */
+  CHECK(during, "c began while the file was closing");
   CHECK(rc == SQLITE_OK, "an open during the close waits for it, not busy: %d", rc);
   pthread_join(tb, 0);
   CHECK(c && run(c, "insert into t values(2)") == 0, "and can write");
@@ -429,21 +437,36 @@ static void test_slow_open(void){
   sqlite3_close(c);
   __atomic_store_n(&os_test_slow_name, 0, __ATOMIC_RELEASE);
   r = openDb("slow.db", SQLITE_OPEN_READONLY);
-  __atomic_store_n(&os_test_slow_name, "slow", __ATOMIC_RELEASE);
+  __atomic_store_n(&os_test_slow_name, "slow.db", __ATOMIC_RELEASE);
   startSlow(&ta, slowOpen, &b);                            /* b upgrades the handle, slowly */
   ms = otherWork();
-  CHECK(ms < 200, "a write on another file while one is upgraded: %ld ms", ms);
+  CHECK(ms < 500, "a write on another file while one is upgraded: %ld ms", ms);
   pthread_join(ta, 0);
   CHECK(b.rc == SQLITE_OK && run(b.db, "insert into t values(3)") == 0, "the upgrade worked: %d", b.rc);
   CHECK(scalar(r, "select count(*) from t") == 3, "and the reader sees the writes");
   sqlite3_close(b.db); sqlite3_close(r);
 
+  __atomic_store_n(&os_test_slow_name, "slowmissing.db", __ATOMIC_RELEASE);
   startSlow(&ta, slowOpen, &m);                            /* an open that will fail: no such file... */
+  during = slowInside();
   rc = sqlite3_open_v2(m.path, &c, RW, "amiga");               /* ...while another creates it */
   pthread_join(ta, 0);
+  CHECK(during, "the second began while the first was opening");
   CHECK(m.rc == SQLITE_CANTOPEN, "the open without create failed: %d", m.rc);
   CHECK(rc == SQLITE_OK && run(c, "create table t(x)") == 0, "the one that waited for it created the file: %d", rc);
   sqlite3_close(m.db); sqlite3_close(c);
+
+  /* The exit hook during a slow open does not wait for it; the opener releases the file and fails. */
+  __atomic_store_n(&os_test_slow_name, "slow.db", __ATOMIC_RELEASE);
+  startSlow(&ta, slowOpen, &a);
+  ms = nowMs(); amivfs_close_all(); ms = nowMs() - ms;
+  CHECK(ms < 500, "close_all during an open: %ld ms (the open takes 1000)", ms);
+  pthread_join(ta, 0);
+  CHECK(a.rc != SQLITE_OK, "and the open fails: %d", a.rc);
+  { int fd = open(a.path, O_RDWR);
+    CHECK(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0, "the file is released");
+    if( fd >= 0 ) close(fd); }
+  sqlite3_close(a.db);
 
   __atomic_store_n(&os_test_slow_name, 0, __ATOMIC_RELEASE);
   CHECK(amivfs_open_files() == 0, "closed");

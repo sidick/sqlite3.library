@@ -45,11 +45,14 @@ Consequences, all deliberate:
 - **Opening, upgrading and closing a file are done outside the table's mutex.** They are DOS calls
   (`Lock`, `Examine`, `OpenFromLock`, `Close`) that can take seconds on a slow device: a floppy
   spinning up, a network handler. Meanwhile the file's entry stays in the table marked busy, and the
-  task doing the work holds the entry's I/O mutex. Lock and unlock calls, and opens of other files,
-  go on. An open, delete or access check of the *same* name waits for the work to finish, then looks
-  again (`wait_for`). So an open that comes during a close finds the file closed, not still held and
-  busy, and two tasks opening one file at once share one handle. The table's mutex is always taken
-  before an entry's I/O mutex, and nothing holding an I/O mutex waits for the table's.
+  task doing the work holds a mutex of the entry's (its gate) from before it marks it busy until
+  after it clears that. Lock and unlock calls, and opens of other files, go on. An open, delete or
+  access check of the *same* name sleeps on the gate until the work is done, then looks again
+  (`wait_for`). So an open that comes during a close finds the file closed, not still held and busy,
+  and two tasks opening one file at once share one handle. A waiter that finds the entry busy always
+  finds the gate held: on AmigaOS, where the higher-priority task always runs, a waiter that only
+  polled could keep the worker from ever finishing. `amivfs_close_all()` does not wait for a busy
+  entry; it takes it out of the table and the worker releases the file when it is done.
 
 ## The exclusive hold
 

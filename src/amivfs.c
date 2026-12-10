@@ -36,13 +36,15 @@ struct Entry {
                            ** io_enter(), which first re-reads it if it is stale. */
   int refs;                /* connections using it */
   int rw;                  /* held exclusively (else shared, read-only) */
-  int busy;                /* a task is opening, upgrading or closing the file, outside the table mutex and
-                           ** holding io throughout; an open of the same name waits for it (wait_for) */
+  int busy;                /* a task is opening, upgrading or closing the file outside the table mutex,
+                           ** holding gate throughout; an open of the same name waits for it (wait_for) */
   int waiting;             /* tasks in wait_for: they hold a pointer to the entry */
-  int dead;                /* out of the table: closed, failed to open, or released by amivfs_close_all().
-                           ** I/O on it fails; the last connection or waiter out frees it */
+  int gone;                /* out of the table (closed, failed to open, or taken out by amivfs_close_all());
+                           ** the last connection or waiter out frees it */
+  int dead;                /* the handle has been released: I/O on it fails. Set under io */
   int stale;               /* the cached size may be wrong: re-read it before the next use */
   sqlite3_mutex *io;       /* one handle has one file position: reads and writes take turns */
+  sqlite3_mutex *gate;     /* held by the task doing the work while busy */
   LmDb lm;                 /* SQLite lock states of the connections on this file */
 };
 
@@ -72,28 +74,48 @@ static Entry *find_entry(const OsIdent *id){
 static void free_entry(Entry *e){
   if( e->id ) os_ident_free(e->id);                /* a released entry already gave this up */
   sqlite3_mutex_free(e->io);
+  sqlite3_mutex_free(e->gate);
   sqlite3_free(e);
 }
 
 /* Nothing refers to it any more. Called under the table mutex. */
-static int unused(const Entry *e){ return e->dead && e->refs == 0 && e->waiting == 0 && !e->busy; }
+static int unused(const Entry *e){ return e->gone && e->refs == 0 && e->waiting == 0 && !e->busy; }
+
+/* Release the handle: later I/O on the entry fails. Waits for a read or write in progress. */
+static void release_entry(Entry *e){
+  sqlite3_mutex_enter(e->io);
+  if( e->f ) os_close(e->f);
+  e->f = 0;
+  e->dead = 1;
+  sqlite3_mutex_leave(e->io);
+}
 
 /*
 ** Opening a file, upgrading it to read-write and closing it are DOS calls that can take a long time (a floppy
 ** spinning up, a network handler), so they are made outside the table mutex: lock calls and opens of other
 ** files carry on meanwhile. The entry is marked busy for the duration, and the task doing it holds the
-** entry's I/O mutex throughout. Called with the table mutex held while e is busy; returns with it released,
-** once that work is done, and the caller looks the name up again.
+** entry's gate from before busy is set until after it is cleared (begin_work, end_work), so a task that
+** finds the entry busy always finds the gate held, and sleeps on it rather than spinning. Called with the
+** table mutex held while e is busy; returns with it released, once that work is done, and the caller looks
+** the name up again.
 **
-** Order: the table mutex, then an entry's io. Nothing waits for the table mutex while holding an io.
+** Order: the table mutex, then an entry's io or gate. Nothing waits for the table mutex while holding an io;
+** the one task waiting for it while holding a gate is that gate's worker, and the gate is only ever taken
+** under the table mutex when it is free (begin_work) or by a waiter that holds nothing else.
 */
+static void begin_work(Entry *e){ e->busy = 1; sqlite3_mutex_enter(e->gate); }
+
+/* Called under the table mutex. Returns 1 if amivfs_close_all() took the entry out meanwhile: it leaves busy
+** entries to the task working on them, which must then release the handle. */
+static int end_work(Entry *e){ e->busy = 0; sqlite3_mutex_leave(e->gate); return e->gone; }
+
 static void wait_for(Entry *e){
   sqlite3_mutex *g = table_mutex();
   int gone;
   e->waiting++;
   sqlite3_mutex_leave(g);
-  sqlite3_mutex_enter(e->io);
-  sqlite3_mutex_leave(e->io);
+  sqlite3_mutex_enter(e->gate);
+  sqlite3_mutex_leave(e->gate);
   sqlite3_mutex_enter(g);
   e->waiting--;
   gone = unused(e);
@@ -120,22 +142,20 @@ static Entry *find_settled(const OsIdent *id){
 static void put_entry(Entry *e){
   sqlite3_mutex *g = table_mutex();
   int gone;
-  if( --e->refs == 0 && !e->dead ){
-    e->busy = 1;
-    sqlite3_mutex_enter(e->io);         /* no connections: at most a waiter passing through holds it */
+  if( --e->refs == 0 && !e->gone ){
+    begin_work(e);
     sqlite3_mutex_leave(g);
-    if( e->f ) os_close(e->f);
+    if( e->f ) os_close(e->f);          /* no connections, so no I/O, and amivfs_close_all() leaves it to us */
     e->f = 0;
-    sqlite3_mutex_leave(e->io);
     sqlite3_mutex_enter(g);
-    e->busy = 0;
-    if( !e->dead ){                     /* amivfs_close_all() may have taken it out meanwhile */
+    if( !end_work(e) ){                 /* amivfs_close_all() may have taken it out meanwhile */
       Entry **pp = &gEntries;
       while( *pp != e ) pp = &(*pp)->next;
       *pp = e->next;
       gNumEntries--;
-      e->dead = 1;
+      e->gone = 1;
     }
+    e->dead = 1;
   }
   gone = unused(e);
   sqlite3_mutex_leave(g);
@@ -339,12 +359,12 @@ static int open_entry(const char *zPath, int named, OsIdent **pId, int *pIsRw, i
   if( !e ){ sqlite3_mutex_leave(g); return SQLITE_NOMEM; }
   memset(e, 0, sizeof(*e));                       /* sqlite3_malloc does not clear */
   e->io = sqlite3_mutex_alloc(SQLITE_MUTEX_FAST);   /* NULL, and harmless, if mutexes are off */
+  e->gate = sqlite3_mutex_alloc(SQLITE_MUTEX_FAST);
   e->id = *pId;
   *pId = 0;
   e->refs = 1;
-  e->busy = 1;
   lm_db_init(&e->lm);
-  sqlite3_mutex_enter(e->io);                     /* new, so free; held until the open is done */
+  begin_work(e);
   e->next = gEntries;
   gEntries = e;
   gNumEntries++;
@@ -355,17 +375,22 @@ static int open_entry(const char *zPath, int named, OsIdent **pId, int *pIsRw, i
     make_read_only(pIsRw, pFlags);
     osrc = os_open(zPath, 0, 0, 0, &f, &size);
   }
-  if( osrc == OS_OK ){ e->f = f; e->size = size; e->rw = *pIsRw; }
-  sqlite3_mutex_leave(e->io);
+  if( osrc == OS_OK ){ e->f = f; e->size = size; e->rw = *pIsRw; }   /* no connections yet: no I/O */
 
   sqlite3_mutex_enter(g);
-  e->busy = 0;
-  if( osrc == OS_OK && !e->dead ){
+  if( end_work(e) ){                  /* amivfs_close_all() meanwhile: the file is ours to close */
+    if( osrc != OS_OK ) f = 0;
+    e->f = 0;
+    e->dead = 1;
+    osrc = OS_IO;
+  }else f = 0;
+  if( osrc == OS_OK ){
     sqlite3_mutex_leave(g);
     *pp = e;
     return SQLITE_OK;
   }
-  put_entry(e);                       /* out of the table again (amivfs_close_all() closed what it opened) */
+  put_entry(e);                       /* out of the table again */
+  if( f ) os_close(f);
   return osrc == OS_BUSY ? SQLITE_BUSY : SQLITE_CANTOPEN;
 }
 
@@ -376,11 +401,11 @@ static int upgrade_entry(Entry *e, int *pIsRw, int *pFlags){
   sqlite3_mutex *g = table_mutex();
   sqlite3_int64 size = 0;
   int osrc;
-  e->busy = 1;
+  begin_work(e);
   e->refs++;                          /* ours: the others closing meanwhile do not close the file */
   sqlite3_mutex_leave(g);
-  sqlite3_mutex_enter(e->io);
-  osrc = e->dead ? OS_IO : os_reopen_rw(e->f, &size);
+  sqlite3_mutex_enter(e->io);         /* waits for the others' reads */
+  osrc = os_reopen_rw(e->f, &size);
   /* The file was unheld for a moment, so it may have changed. The size is taken as given only when the
   ** upgrade worked; otherwise (busy, write protected, or the hold lost) it is re-read before the next use,
   ** whatever the platform reports. */
@@ -388,8 +413,12 @@ static int upgrade_entry(Entry *e, int *pIsRw, int *pFlags){
   else mark_stale(e);
   sqlite3_mutex_leave(e->io);
   sqlite3_mutex_enter(g);
-  e->busy = 0;
-  if( e->dead ) osrc = OS_IO;         /* released by amivfs_close_all() meanwhile */
+  if( end_work(e) ){                  /* taken out by amivfs_close_all() meanwhile: release it as it would have */
+    sqlite3_mutex_leave(g);
+    release_entry(e);                 /* our use keeps e */
+    sqlite3_mutex_enter(g);
+    osrc = OS_IO;
+  }
   if( osrc == OS_OK || osrc == OS_RDONLY ){
     if( osrc == OS_RDONLY ) make_read_only(pIsRw, pFlags);   /* as it would have been had this been the first open */
     sqlite3_mutex_leave(g);
@@ -561,11 +590,10 @@ void amivfs_close_all(void){
   while( gEntries ){
     Entry *e = gEntries;
     gEntries = e->next;
-    sqlite3_mutex_enter(e->io);       /* wait for any read, write, open, upgrade or close in progress */
-    if( e->f ) os_close(e->f);
-    e->f = 0;
-    e->dead = 1;                      /* later I/O fails; a connection closed later just frees the entry */
-    sqlite3_mutex_leave(e->io);
+    e->gone = 1;                      /* a connection closed later just frees the entry */
+    /* Waits for a read or write in progress. A file being opened, upgraded or closed is left to the task doing
+    ** that, which releases it when done (end_work): waiting for it here would stall everyone. */
+    if( !e->busy ) release_entry(e);
     if( e->id ){ os_ident_free(e->id); e->id = 0; }   /* the lock on the directory, too */
   }
   gNumEntries = 0;
