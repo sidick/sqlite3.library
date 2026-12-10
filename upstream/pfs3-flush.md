@@ -6,8 +6,7 @@ Status: **draft, not filed.** See "Before filing" at the end.
 
 `ACTION_FLUSH` on a pfs3aio volume returns DOSTRUE even when device writes it made failed. The caller
 is told the data is on the disk when it is not. Afterwards the handler finds that the disk doesn't
-match its view of it, and blocks on its own error requester. It puts that requester up even though
-the calling process has turned requesters off.
+match its view of it, and waits on its own error requester.
 
 ## Version and setup
 
@@ -67,9 +66,8 @@ handler, and everything waiting on it, waits for someone to answer.
 
 - The flush should have failed, with an `IoErr()` such as the device error. Its writes failed, so
   the data it was meant to make durable was not on the disk.
-- Possibly also: no requester for a caller that set `pr_WindowPtr = -1`, or at least none that
-  blocks the volume when nobody is there to answer. Whether a handler should respect the caller's
-  `pr_WindowPtr` needs checking against the DOS conventions before it is reported.
+- The requester itself is probably normal: a handler's requesters go by its own process, not the
+  caller's `pr_WindowPtr` (see "Before filing").
 
 ## Why it matters
 
@@ -84,9 +82,10 @@ consistent; only that last transaction was lost.
 
 - Check the latest pfs3aio (github.com/tonioni/pfs3aio) for a later fix. Read how `ACTION_FLUSH`
   (`UpdateDisk` and the cache write-back) handles an error from the device.
-- The error in the requester is 4294967293, which is -3, exec's `IOERR_NOCMD` ("command not
-  supported"). That is likely what the 3.1 ROM's `scsi.device` makes of the IDE abort the emulator
-  returns, not a media or not-ready error. Find out, and retry with `media` (`ERR_UNC`) and on a SCSI
+- The error in the requester, from the power-cut run, is 4294967293, which is -3, exec's
+  `IOERR_NOCMD` ("command not supported"). In both runs the emulator fails the request as "not
+  ready", which IDE has no status bit for and reports as an abort (`ERR_ABRT`). So -3 is likely what
+  the 3.1 ROM's `scsi.device` makes of an aborted command. Find out, and retry with `media` (`ERR_UNC`) and on a SCSI
   target, in case PFS3 handles some error codes differently.
 - Settle whether showing the requester despite the caller's `pr_WindowPtr = -1` is a bug. A handler's
   own requesters normally go by its own process's `pr_WindowPtr`, not the caller's, so this is

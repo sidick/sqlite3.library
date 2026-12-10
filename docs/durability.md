@@ -60,7 +60,7 @@ partway through.
   own error requester and waited there (the program's own requester setting doesn't govern the
   handler's).
 - **SFS:** from the cut on, every write, flush and close returned success. With device writes failing
-  instead of cut (the probe's `MODE=error`, where failed requests are counted), SFS can be seen to keep
+  instead of cut (`upstream/run-flushprobe.sh` with `MODE=error`, where failed requests are counted), SFS can be seen to keep
   sending writes, every one failing, while still reporting success.
 
 SQLite trusts the flush. That is all a program can do: its commit is durable only if the flush

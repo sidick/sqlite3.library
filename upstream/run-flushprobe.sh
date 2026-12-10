@@ -21,34 +21,45 @@ case $MODE in
   cut)   action='"action":"cut"';;
   *)     echo "MODE=$MODE: cut or error"; exit 1;;
 esac
+fail=0
 for fs in $FS; do
   R="$OUT/$fs"; rm -rf "$R"; mkdir -p "$R" || exit 1
   cp "$OUT/flushprobe" build/amiga/launcher "$WORK/fs.hdf" "$R/" || exit 1
   sed "s#^master = .*#master = \"$R/fs.hdf\"#" "$WORK/fs.toml" > "$R/fs.toml"
   copperline --config "$R/fs.toml" --noaudio --run "$R/launcher" --run-args "RunProg:flushprobe $fs:probe.bin" \
     --run-stack 8192 --control 127.0.0.1:0 --control-info "$R/ccp.json" 2> "$R/err.txt" & pid=$!
+  # every call to the emulator is cut off after 60 s, so a wedged one cannot hang the script
+  ctl(){ perl -e 'alarm shift; exec @ARGV' 60 copperline-ctl --info "$R/ccp.json" "$@"; }
+  stop(){ ctl shutdown > /dev/null 2>&1; sleep 1; kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; }
   i=0; while [ ! -s "$R/ccp.json" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
-  [ -s "$R/ccp.json" ] || { echo "== $fs: the emulator did not start (see $R/err.txt)"; kill -9 $pid 2>/dev/null; exit 1; }
-  ctl(){ copperline-ctl --info "$R/ccp.json" "$@"; }
+  [ -s "$R/ccp.json" ] || { echo "== $fs: the emulator did not start (see $R/err.txt)"; stop; fail=1; continue; }
   # a run without the fault would look just like the SFS bug, so make sure it is in place
   ctl disk.fault.set "{\"target\":$IDE,\"id\":\"c\",\"policy\":{\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$CUT},$action}]}}" \
-    | grep -q '"result"' || { echo "== $fs: could not inject the fault"; ctl shutdown > /dev/null 2>&1; kill -9 $pid 2>/dev/null; exit 1; }
+    | grep -q '"result"' || { echo "== $fs: could not inject the fault"; stop; fail=1; continue; }
   echo "== $fs ($MODE after $CUT writes)"
-  # every 10 ms of emulated time, a line whenever the counts or the log change; until 1.5 s after the fault
-  # struck, or 30 s if it never does
-  prev=; t=0; until_t=3000
-  while [ $t -lt $until_t ]; do
-    t=$((t+1)); ctl run_until "{\"seconds\":$(printf '%d.%02d' $((t/100)) $((t%100)))}" > /dev/null || break
+  # the probe cannot write before 2 s: get there in one step, then every 10 ms print a line whenever the
+  # counts or the log change, until 1.5 s after the fault strikes, or 30 s if it never does
+  ctl run_until '{"seconds":2}' > /dev/null
+  prev=; t=200; end=3000; struck=; why=
+  while [ $t -lt $end ]; do
+    t=$((t+1))
+    ctl run_until "{\"seconds\":$(printf '%d.%02d' $((t/100)) $((t%100)))}" > /dev/null || { why="the emulator stopped answering at $(printf '%d.%02d' $((t/100)) $((t%100))) s"; break; }
     c=$(ctl disk.fault.stats "{\"target\":$IDE}" | counts)
     l=$(tail -1 "$R/probe.log" 2>/dev/null)
-    [ "$c$l" != "$prev" ] && [ -n "$l" ] && { printf 't=%d.%02d %s| %s\n' $((t/100)) $((t%100)) "$c" "$l"; prev="$c$l"; }
-    [ $until_t = 3000 ] && case $c in *'"cut":true'*|*'"errored":'[1-9]*) until_t=$((t+150));; esac
+    [ "$c$l" != "$prev" ] && { printf 't=%d.%02d %s| %s\n' $((t/100)) $((t%100)) "$c" "$l"; prev="$c$l"; }
+    [ -z "$struck" ] && case $c in *'"cut":true'*|*'"errored":'[1-9]*) struck=$t; end=$((t+150));; esac
   done
-  [ $until_t = 3000 ] && echo "-- the fault never struck: no write past the first $CUT by 30 s"
+  if [ -n "$why" ]; then echo "-- $why"; fail=1
+  elif [ -z "$struck" ]; then
+    if [ -s "$R/probe.log" ]; then echo "-- the fault never struck: no write past the first $CUT by 30 s"
+    else echo "-- the probe wrote no log by 30 s: it did not run (see $R/end.png)"; fi
+    fail=1
+  fi
   ctl run_until '{"seconds":40}' > /dev/null
   echo "-- at 40 s: $(ctl disk.fault.stats "{\"target\":$IDE}" | counts)"
   ctl disk.fault.stats "{\"target\":$IDE}" > "$R/stats.json"
   ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null
-  echo "-- probe.log ($R/probe.log), screen at 40 s: $R/end.png"; cat "$R/probe.log"
-  ctl shutdown > /dev/null 2>&1; wait $pid
+  echo "-- probe.log ($R/probe.log), screen at 40 s: $R/end.png"; cat "$R/probe.log" 2>/dev/null; echo   # its last line may be cut short
+  stop
 done
+exit $fail
