@@ -88,10 +88,10 @@ reported committed survives a power cut at that moment; SFS and PFS3 do promise 
 
 Because every file system tested may lose that one commit, the crash test cannot tell a lying flush from
 the library forgetting to flush. That the VFS asks for the flush under `EXTRA` is checked on the host
-(`test_dir_sync` in `test/vfs_test.c`, against the host's own sync). That the AmigaOS side then sends it
-was checked by hand once, on SFS (a failed lock of the journal's directory made an error; no commit
-failed, so the flush was sent), and is not checked automatically. The counts above, `EXTRA` against
-`FULL`, agree with it.
+(`test_dir_sync` in `test/vfs_test.c`, against the host's own sync). On AmigaOS, a journal directory
+that cannot be locked fails the commit, so the crash runs (no commit failed before the cut) show the
+lock is had and the flush sent; whether the flush reaches the disk is the file system's answer, which is
+what the runs measure. The counts above, `EXTRA` against `FULL`, agree.
 
 ## To report upstream
 

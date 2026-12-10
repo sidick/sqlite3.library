@@ -142,11 +142,14 @@ void os_ident_free(OsIdent *p){
 static int flush_reply_kept(struct MsgPort *port){
   struct InfoData *id;
   ULONG type = 0;
+  LONG ok, err;
   if( ((struct Library *)DOSBase)->lib_Version >= 43 ) return 1;
   if( !port || !(id = AllocVec(sizeof(*id), MEMF_PUBLIC | MEMF_CLEAR)) ) return -1;
-  if( DoPkt(port, ACTION_DISK_INFO, MKBADDR(id), 0, 0, 0, 0) ) type = id->id_DiskType;
-  else if( IoErr() == ERROR_ACTION_NOT_KNOWN ){ FreeVec(id); return 0; }
+  ok = DoPkt(port, ACTION_DISK_INFO, MKBADDR(id), 0, 0, 0, 0);
+  err = IoErr();
+  if( ok ) type = id->id_DiskType;
   FreeVec(id);
+  if( !ok && err == ERROR_ACTION_NOT_KNOWN ) return 0;
   if( type == 0 || type == (ULONG)ID_NO_DISK_PRESENT || type == ID_UNREADABLE_DISK
       || type == ID_NOT_REALLY_DOS || type == ID_KICKSTART_DISK ) return -1;
   return (type & 0xFFFFFF00) != ID_DOS_DISK;
