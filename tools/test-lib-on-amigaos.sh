@@ -5,17 +5,18 @@
 #   NO_VBCC    skip the vbcc client run (it needs the system math libraries)
 #   STACK      the caller's stack in bytes (default 262144; the library must also work with 4096)
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
-make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/lib_dead build/amiga/launcher $([ -n "$NO_VBCC" ] || echo build/amiga/abi_client_vbcc) > /dev/null || exit 1
+make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/lib_dead build/amiga/link_client build/amiga/launcher $([ -n "$NO_VBCC" ] || echo build/amiga/abi_client_vbcc) > /dev/null || exit 1
 make build/host/abi_ref > /dev/null && build/host/abi_ref > build/host/abi_ref.out
 : ${ROM:=$HOME/src/volamos/assets/amiga-os-310-a1200.rom}
 RUN=${RUN:-build/libtest}; rm -rf $RUN; mkdir -p $RUN/libs
 # no mathieeedoubbas.library is provided: nothing may need it
-cp build/amiga/sqlite3.library $RUN/libs/ && cp build/amiga/abi_client build/amiga/lib_dead build/amiga/launcher $RUN/
-copperline --model A1200 --fast 8M --noaudio --run $RUN/launcher --run-args "--log RunProg:lib.log RunProg:abi_client --then RunProg:lib_dead write RAM:dead.db --then RunProg:lib_dead check RAM:dead.db" \
+cp build/amiga/sqlite3.library $RUN/libs/ && cp build/amiga/abi_client build/amiga/lib_dead build/amiga/link_client build/amiga/launcher $RUN/
+copperline --model A1200 --fast 8M --noaudio --run $RUN/launcher --run-args "--log RunProg:lib.log RunProg:abi_client --then RunProg:lib_dead write RAM:dead.db --then RunProg:lib_dead check RAM:dead.db --then RunProg:link_client" \
   --run-stack ${STACK:-262144} --exit-on-return --screenshot-after 400 $RUN/end.png $ROM > /dev/null 2> $RUN/err.txt
 rc=$?
 # the log is the client transcript, then the dead-client test
 grep -n "^write: \|^check: " $RUN/lib.log | sed 's/^[0-9]*://'
+grep -qx "step 101: text-42 81985529216486895 5" $RUN/lib.log && echo "link library: auto-open and a bare sqlite3_free as a destructor work" || { echo "link_client gave the wrong answer"; exit 1; }
 [ $rc -eq 0 ] || { echo "copperline exit $rc (expected 0)"; exit 1; }
 grep -q "^write: transaction open (rc 0)" $RUN/lib.log || { echo "dead-client test: the writer did not get its transaction open"; exit 1; }
 grep -q "^check: ok" $RUN/lib.log || { echo "dead-client test FAILED"; exit 1; }

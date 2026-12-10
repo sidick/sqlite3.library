@@ -544,9 +544,12 @@ def write_header(path, raw, funcs, ents):
         idx = body.rstrip().rfind("#endif")
         fh.write(body[:idx])
         fh.write(HEADER_POST)
+        # The link library's stubs include this header too; only one object (src/stub_wrappers.c) defines the wrappers.
+        fh.write("#if !defined(SQLITE3_BUILD_STUBS) || defined(SQLITE3_DEFINE_WRAPPERS)\n\n")
         for e in ents:
             if e.lowered or e.f.variadic:
                 fh.write(wrapper_code_static(e, funcs) + "\n\n")
+        fh.write("#endif /* wrappers */\n")
         fh.write(HEADER_END)
         fh.write(body[idx:])
 

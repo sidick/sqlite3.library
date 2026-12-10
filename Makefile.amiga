@@ -109,3 +109,25 @@ $(B)/vbcc.config: $(TOOLCHAIN)/bin/vc.config Makefile.amiga
 
 $(B)/abi_client_vbcc: test/abi_client.c $(GEN)/sqlite3.h $(GEN)/inline/sqlite3_vbcc.h $(B)/vbcc.config
 	$(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c -lmieee
+
+# ---- the link library: libsqlite3.a -----------------------------------------------------------------
+# One stub per library function (so a program links only what it calls), the wrappers of the client header
+# as real functions, and the auto-open entry that makes libnix open the library at start-up. A program that
+# links this needs no OpenLibrary and no SQLite3Base of its own, and can pass a library function by name.
+SFDC     = $(TOOLCHAIN)/bin/sfdc -q --target=m68k-amigaos
+STUBDIR  = $(B)/stubs
+STUBCFLAGS = -Os $(CPU) -w -DSQLITE3_BUILD_STUBS -I$(GEN) -I$(SQLITE) -Isrc
+
+$(STUBDIR)/.stamp: $(GEN)/sqlite3.sfd $(GEN)/sqlite3.h
+	rm -rf $(STUBDIR); mkdir -p $(STUBDIR)
+	$(SFDC) --mode=stubs -o '$(STUBDIR)/%f.c' $(GEN)/sqlite3.sfd
+	$(SFDC) --mode=autoopen -o $(STUBDIR)/sqlite3_autoopen.c $(GEN)/sqlite3.sfd
+	@touch $@
+
+$(B)/libsqlite3.a: $(STUBDIR)/.stamp src/stub_wrappers.c
+	cd $(STUBDIR) && for f in *.c; do $(abspath $(CC)) $(STUBCFLAGS:-I%=-I$(CURDIR)/%) -c $$f || exit 1; done
+	$(CC) $(STUBCFLAGS) -c -o $(STUBDIR)/stub_wrappers.o src/stub_wrappers.c
+	rm -f $@; $(TOOLCHAIN)/bin/m68k-amigaos-ar rcs $@ $(STUBDIR)/*.o
+
+$(B)/link_client: test/link_client.c $(B)/libsqlite3.a $(B)/softfloat.o
+	$(CC) -Os $(CPU) -Wall -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/link_client.c $(B)/softfloat.o -L$(B) -lsqlite3
