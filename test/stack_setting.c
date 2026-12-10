@@ -32,8 +32,9 @@ static int set(const char *value)
   BPTR l;
   pr->pr_WindowPtr = (APTR)-1;
   if( (l = Lock((STRPTR)"ENV:", SHARED_LOCK)) ) UnLock(l);
-  else if( (l = CreateDir((STRPTR)"RAM:ENV")) ? (UnLock(l), (l = Lock((STRPTR)"RAM:ENV", SHARED_LOCK))) : 0 ){
-    if( !AssignLock((STRPTR)"ENV", l) ) UnLock(l);
+  else{
+    if( (l = CreateDir((STRPTR)"RAM:ENV")) ) UnLock(l);      /* or it is there already */
+    if( (l = Lock((STRPTR)"RAM:ENV", SHARED_LOCK)) && !AssignLock((STRPTR)"ENV", l) ) UnLock(l);
   }
   if( (l = CreateDir((STRPTR)"ENV:sqlite3")) ) UnLock(l);
   pr->pr_WindowPtr = win;

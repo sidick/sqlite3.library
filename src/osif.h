@@ -24,6 +24,11 @@
 typedef struct OsFile OsFile;     /* an open file; defined by the platform */
 typedef struct OsIdent OsIdent;   /* what makes two names the same file; defined by the platform */
 
+/* AmigaDOS only, not part of the VFS interface: DOS requesters off for the calling process, and back
+** (os_dos.c). */
+void *os_requesters_off(void);
+void os_requesters_on(void *old);
+
 /* Largest file the platform can hold. 2 GB - 1 on AmigaOS 3.x, which has no 64-bit file calls. */
 sqlite3_int64 os_max_file(void);
 

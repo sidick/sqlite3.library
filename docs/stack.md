@@ -37,9 +37,14 @@ statement can still exceed the stack. No real SQL does.
 
 ## The setting
 
-`ENV:sqlite3/stack` sets the size of the library's stacks: a number of bytes, or with `K` or `M` after it
-(`SetEnv SAVE sqlite3/stack 512K`). It is for programs whose own callbacks need more than the 128 KB
-SQLite leaves them. Less than 128 KB is not taken (that is what SQLite itself needs at its compiled
+`ENV:sqlite3/stack` sets the size of the library's stacks: a number of bytes, or with `K` or `M` after it.
+From the Shell (the directory has to be there first, and OS 3.1's `SetEnv` has no `SAVE`):
+
+    MakeDir ENV:sqlite3 ENVARC:sqlite3
+    SetEnv sqlite3/stack 512K
+    Copy ENV:sqlite3/stack ENVARC:sqlite3/     ; to keep it after a reboot
+
+It is for programs whose own callbacks need more than the 128 KB SQLite leaves them. Less than 128 KB is not taken (that is what SQLite itself needs at its compiled
 limits), more than 4 MB is not taken, and a value that is not a size is ignored. It is read once, when the
 library starts (its first `OpenLibrary()`), so a change takes effect when the library is next loaded
 (after `Avail FLUSH`, or a reboot). A missing `ENV:` counts as no setting, without a requester.

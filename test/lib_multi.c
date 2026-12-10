@@ -98,7 +98,7 @@ static char args[400];
 
 int main(int argc, char **argv)
 {
-  sqlite3 *db; int n, k, i, crash, waited, ok = 1; long counter, rows, done, bad;
+  sqlite3 *db; int n, k, i, crash, waited, started, ok = 1; long counter, rows, done, bad;
   if( argc >= 6 && !strcmp(argv[1], "worker") ) return worker(argv[2], atoi(argv[3]), atoi(argv[4]));
   if( argc >= 3 && !strcmp(argv[1], "crash") ) return crasher(argv[2]);
   if( argc < 5 || strcmp(argv[1], "run") ) return 10;
@@ -114,17 +114,21 @@ int main(int argc, char **argv)
   if( crash ){                                  /* it goes first and dies holding the write lock */
     FILE *f; int rc = -1, rc2 = -1, open = 0;
     snprintf(args, sizeof args, "crash %s", argv[2]);
-    if( !spawn(argv[0], args) ) return 22;
-    for(waited=0; waited<WAIT_S*2 && !(f = fopen(CRASH_FILE, "r")); waited++) Delay(25);
-    if( waited<WAIT_S*2 ){ if( fscanf(f, "%d %d %d", &rc, &rc2, &open)!=3 ) rc = -1; fclose(f); }
+    if( !spawn(argv[0], args) ){ sqlite3_close(db); CloseLibrary(SQLite3Base); return 22; }
+    for(waited=0; waited<WAIT_S*2; waited++){   /* until it has written all of it */
+      int got = 0;
+      if( (f = fopen(CRASH_FILE, "r")) ){ got = fscanf(f, "%d %d %d", &rc, &rc2, &open)==3; fclose(f); }
+      if( got ) break;
+      Delay(25);
+    }
     printf("crashed process: begin %d, insert %d, transaction open %d (want 0 0 1)\n", rc, rc2, open);
     if( rc || rc2 || !open ) ok = 0;
   }
-  for(i=0; i<n; i++){
-    snprintf(args, sizeof args, "worker %s %d %d x", argv[2], i, k);
+  for(started=0; started<n; started++){
+    snprintf(args, sizeof args, "worker %s %d %d x", argv[2], started, k);
     if( !spawn(argv[0], args) ){ ok = 0; break; }
   }
-  for(waited=0; waited<WAIT_S*2 && scalar(db, "SELECT count(*) FROM done WHERE w<99") < n; waited++) Delay(25);
+  for(waited=0; waited<WAIT_S*2 && scalar(db, "SELECT count(*) FROM done WHERE w<99") < started; waited++) Delay(25);
   printf("waited %d.%d s\n", waited/2, waited%2*5);
   for(i=0; i<n; i++){
     char *q = sqlite3_mprintf("SELECT count(*) FROM log WHERE w=%d", i);

@@ -364,18 +364,29 @@ int os_fullpath(const char *zName, int nOut, char *zOut){
   return OS_OK;
 }
 
-/* Where temporary files go: T: if it exists, else RAM:. Asking about a volume that is not there
-** makes DOS put up a "please insert volume" requester that nobody is there to answer, so the check is
-** made with requesters off (pr_WindowPtr of -1). */
+/* Asking about a volume that is not there makes DOS put up a "please insert volume" requester that
+** nobody may be there to answer. These turn requesters off for the calling process (pr_WindowPtr of
+** -1) and back. A plain task has no pr_WindowPtr: nothing is touched, and 0 is returned. */
+void *os_requesters_off(void){
+  struct Process *me = (struct Process *)FindTask(0);
+  void *old;
+  if( me->pr_Task.tc_Node.ln_Type!=NT_PROCESS ) return 0;
+  old = me->pr_WindowPtr;
+  me->pr_WindowPtr = (APTR)-1;
+  return old;
+}
+void os_requesters_on(void *old){
+  struct Process *me = (struct Process *)FindTask(0);
+  if( me->pr_Task.tc_Node.ln_Type==NT_PROCESS ) me->pr_WindowPtr = old;
+}
+
+/* Where temporary files go: T: if it exists, else RAM:. */
 static const char *temp_dir(void){
   static const char *dir;
   if( !dir ){
-    struct Process *me = (struct Process *)FindTask(0);
-    APTR old = me->pr_WindowPtr;
-    BPTR l;
-    me->pr_WindowPtr = (APTR)-1;
-    l = Lock((STRPTR)"T:", SHARED_LOCK);
-    me->pr_WindowPtr = old;
+    void *old = os_requesters_off();
+    BPTR l = Lock((STRPTR)"T:", SHARED_LOCK);
+    os_requesters_on(old);
     if( l ){ UnLock(l); dir = "T:"; } else dir = "RAM:";
   }
   return dir;

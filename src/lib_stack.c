@@ -32,6 +32,7 @@ void amilib_stack_setting(void){}
 #include <dos/var.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
+#include "osif.h"
 
 extern struct ExecBase *SysBase;
 
@@ -61,17 +62,20 @@ void amilib_stack_init(void){ InitSemaphore(&gStackLock); }
 ** number. Callbacks a program gives SQLite (functions, collations, virtual tables) run on that stack,
 ** so a program whose callbacks need a lot can ask for more. Less than the default is not taken: the
 ** default is what SQLite itself needs at its compiled limits. Read once, at start-up, before any
-** switch; a change takes effect when the library is next loaded. Needs DOSBase. */
+** switch; a change takes effect when the library is next loaded. Needs DOSBase. It runs on the
+** caller's stack (the size is what the switch needs to know), which is fine: GetVar is what every
+** Shell command calls on a 4 KB stack. Callers must be processes; a task gets the default. */
 void amilib_stack_setting(void)
 {
   char buf[16], *p = buf;
   ULONG n = 0;
-  struct Process *pr = (struct Process *)FindTask(0);
-  APTR win = pr->pr_WindowPtr;
   LONG len;
-  pr->pr_WindowPtr = (APTR)-1;                /* no ENV: assigned is "no setting", not a requester */
+  void *old;
+  amilib_stack_size = DEFAULT_SIZE;           /* a retried start-up reads it afresh */
+  if( SysBase->ThisTask->tc_Node.ln_Type!=NT_PROCESS ) return;
+  old = os_requesters_off();                  /* no ENV: assigned is "no setting", not a requester */
   len = GetVar((CONST_STRPTR)"sqlite3/stack", (STRPTR)buf, sizeof(buf), GVF_GLOBAL_ONLY);
-  pr->pr_WindowPtr = win;
+  os_requesters_on(old);
   if( len <= 0 ) return;
   while( *p==' ' ) p++;
   if( *p<'0' || *p>'9' ) return;
@@ -103,23 +107,31 @@ int amilib_switch(void)
   return f < amilib_stack_size + MARGIN;
 }
 
+static struct StackBlock *newBlock(ULONG size)
+{
+  struct StackBlock *b = (struct StackBlock *)AllocMem(HEADER + size, MEMF_PUBLIC);
+  if( b ){
+    ULONG *lower = (ULONG *)((char *)b + HEADER);
+    b->size = size;
+    lower[0] = STACK_MAGIC;
+    lower[1] = STACK_MAGIC ^ (ULONG)lower;
+  }
+  return b;
+}
+
+/* A kept block of the current size, or a new one. Blocks of another size (made before a retried
+** start-up read a different setting) are freed on the way. If a large setting cannot be had, the
+** default size is the fallback: SQLite's own needs fit in it, and the caller's stack may be 4 KB. */
 static struct StackBlock *takeBlock(void)
 {
-  struct StackBlock *b;
+  struct StackBlock *b, *stale = 0;
   ObtainSemaphore(&gStackLock);
-  b = gFree;
-  if( b && b->size==amilib_stack_size ) gFree = b->next;
-  else b = 0;
+  while( (b = gFree)!=0 && b->size!=amilib_stack_size ){ gFree = b->next; b->next = stale; stale = b; }
+  if( b ) gFree = b->next;
   ReleaseSemaphore(&gStackLock);
-  if( !b ){
-    b = (struct StackBlock *)AllocMem(HEADER + amilib_stack_size, MEMF_PUBLIC);
-    if( b ){
-      ULONG *lower = (ULONG *)((char *)b + HEADER);
-      b->size = amilib_stack_size;
-      lower[0] = STACK_MAGIC;
-      lower[1] = STACK_MAGIC ^ (ULONG)lower;
-    }
-  }
+  while( stale ){ struct StackBlock *n = stale->next; FreeMem(stale, HEADER + stale->size); stale = n; }
+  if( !b ) b = newBlock(amilib_stack_size);
+  if( !b && amilib_stack_size > DEFAULT_SIZE ) b = newBlock(DEFAULT_SIZE);
   return b;
 }
 

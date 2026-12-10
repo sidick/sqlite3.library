@@ -224,3 +224,5 @@ test-abi-volamos: gen-sfdc $(B)/abi_ref
 	  v=$${t%%:*}; r=$${t#*:}; rm -f build/venv/sqlite3/stack; [ -z "$$v" ] || printf '%s' "$$v" > build/venv/sqlite3/stack; \
 	  out=$$(cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib -V ENV:venv amiga/stack_setting $${r%%:*} $${r#*:}) \
 	    && echo "abi: stack setting '$$v': $$out" || { echo "abi: stack setting '$$v': $$out"; exit 1; }; done
+	@printf 4M > build/venv/sqlite3/stack; out=$$(cd build && volamos --cpu 68020 --ram 3M --stack 4096 --libs-dir vlib -V ENV:venv amiga/stack_setting 100 128) \
+	  && echo "abi: stack setting '4M' with 3 MB of memory falls back to the default: $$out" || { echo "abi: stack setting fallback: $$out"; exit 1; }
