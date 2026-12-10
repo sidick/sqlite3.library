@@ -94,6 +94,8 @@ static void release_entry(Entry *e){
 ** spinning up, a network handler), so they are made outside the table mutex: lock calls and opens of other
 ** files carry on meanwhile. The entry is marked busy for the duration (begin_work, end_work). A task that
 ** finds it busy keeps hold of it and sleeps a tick at a time until it is not, then looks the name up again.
+** (Not by blocking on a mutex the worker holds: exec hands a released semaphore to the next waiter whether it
+** runs or not, so a worker that took it back under the table mutex could stall everyone behind that waiter.)
 ** Called with the table mutex held while e is busy; returns with it released. A worker that never finishes (its
 ** task killed inside the call) leaves the name waited on for good, as it would have left the whole table when
 ** the work was done under the table mutex.
@@ -108,7 +110,7 @@ static void begin_work(Entry *e){ e->busy = 1; }
 static int end_work(Entry *e){
   sqlite3_mutex *g = table_mutex();
   int gone = e->gone;
-  if( gone && !e->dead ){             /* put_entry has released it already */
+  if( gone && !e->dead ){             /* dead: put_entry, closing it, has released it already */
     sqlite3_mutex_leave(g);
     release_entry(e);
     sqlite3_mutex_enter(g);

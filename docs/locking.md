@@ -48,7 +48,7 @@ Consequences, all deliberate:
   unlock calls, and opens of other files, go on. An open, delete or access check of the *same* name
   waits for the work to finish, then looks again (`wait_for`). So an open that comes during a close
   finds the file closed, not still held and busy, and two tasks opening one file at once share one
-  handle. The waiter sleeps a tick at a time (up to 20 ms late). `amivfs_close_all()` does not wait
+  handle. The waiter sleeps a tick at a time, so it wakes a tick or so after the work is done. `amivfs_close_all()` does not wait
   for a busy entry: it takes it out of the table, and the worker releases the file when it is done.
   At expunge no live client is inside a call, so a task still working is a dead one, which would
   never finish; its file stays open (see "A client killed inside a library call").
@@ -103,8 +103,9 @@ The largest file is 2 GB − 1: dos.library 3.x has no 64-bit file calls. Writin
 ## Clients that disappear
 
 AmigaOS has no resource tracking: a killed program closes nothing, and a library is never told an
-opener has gone. The library owns the DOS handles, so a dead client cannot leave a *file* locked. What
-it can leave is its entries in the lock table, with a journal on disk.
+opener has gone. The library owns the DOS handles, so a dead client cannot leave a *file* locked, unless
+it was killed inside a library call (Known limits). What it can leave is its entries in the lock table,
+with a journal on disk.
 
 `sqlite3.library` finds dead clients by looking. Each `OpenLibrary()` gets its own base (`src/lib_main.c`),
 recording the task that opened it and the connections it made (`src/lib_track.c`). Two things make the
@@ -194,9 +195,10 @@ fails under them; see `docs/durability.md`, which also covers the journal's dele
   chooses for itself (temporary files) is probed with requesters off. A caller that must never be
   asked, such as an ARexx host running unattended, sets its own `pr_WindowPtr` to -1 before calling,
   as for any DOS call.
-- **A client killed inside a library call** (see "Clients that disappear"). Killed while opening or
-  closing a file, it leaves that file's entry busy: later opens of the same name wait for good, and the
-  file stays open until reboot. Other files are not affected.
+- **A client killed inside a library call** (see "Clients that disappear"). Killed while opening,
+  upgrading or closing a file, it leaves that file's entry busy: later opens, deletes and access checks
+  of the same name wait for good, and the file stays open, its entry allocated, until reboot. Other files
+  are not affected.
 - **The table's mutex is an exec semaphore**, which hands itself to the next task waiting for it whether
   or not that task gets to run. Under contention, every task can wait behind a low-priority one until it
   is scheduled. That is true of any semaphore shared by tasks of different priority.
