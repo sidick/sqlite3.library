@@ -56,10 +56,10 @@ This is FFS, not SQLite. Do not keep a database you care about on FFS under 3.1.
 A small probe makes this visible: write 2 KB, send `ACTION_FLUSH`, close, repeat, with the disk cut
 partway through.
 
-- **PFS3:** a flush that began before the cut and whose writes then failed still returned success.
-  After that the handler hangs.
-- **SFS:** from the cut on, every write, flush and close returned success, while nothing more reached
-  the disk.
+- **PFS3:** a flush whose device writes failed still returned success. The handler then put up its
+  own error requester, although the program had turned requesters off, and waited there.
+- **SFS:** from the first failed device write on, every write, flush and close returned success. SFS
+  kept sending writes, every one failed, and it sent no further flush to the drive.
 
 SQLite trusts the flush. That is all a program can do: its commit is durable only if the flush
 before it was. So on both, the transaction being committed at the moment of the cut can be reported
@@ -68,7 +68,7 @@ transaction is lost. Whether it is lost depends on where in the commit the cut l
 counts vary between runs of different builds. With a file system that told the truth, the commit
 would fail instead of being reported.
 
-Both are file-system bugs, to be reported upstream (see "To report" below).
+Both are file-system bugs, to be reported upstream (see "To report upstream" below).
 
 ## What the library does
 
@@ -97,11 +97,10 @@ reaches the disk is the file system's answer, which is what the cut runs measure
 
 ## To report upstream
 
-These are not ours to fix (the project does not patch other people's code):
+These are not ours to fix (the project does not patch other people's code). The write-ups, with a
+probe and a script that reproduce them, are in `upstream/`:
 
-- **PFS3 (pfs3aio):** `ACTION_FLUSH` returns DOSTRUE although device writes made during it failed
-  (`not ready`); the handler then hangs instead of failing later requests.
-- **SFS 1.279:** after the device starts failing every request, `Write`, `ACTION_FLUSH` and `Close`
-  all keep returning success.
+- **PFS3 (pfs3aio 19.2):** `upstream/pfs3-flush.md`
+- **SFS 1.279:** `upstream/sfs-flush.md`
 - **FFS 40:** known and long fixed (V43): the flush does not wait, and a cut mid-write can leave a
   volume the validator cannot repair.
