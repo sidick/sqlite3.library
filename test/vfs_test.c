@@ -398,20 +398,21 @@ static void test_failed_write(void){
   f->pMethods->xClose(f); sqlite3_free(f);
 }
 
-/* With synchronous=EXTRA the journal's deletion, which commits a transaction, is made durable
-** (os_sync_dir); with FULL it is not. The crash test cannot see this (docs/durability.md), so it is
-** checked here. */
+/* With synchronous=EXTRA the journal's deletion, which commits a transaction, is to be made durable
+** (os_sync_dir); with FULL it is not. The crash test cannot see whether the VFS asks for it
+** (docs/durability.md), so that is checked here. The AmigaOS os_sync_dir itself is exercised by the
+** crash test's runs, not here. */
 extern int os_test_dir_syncs;
 static void test_dir_sync(void){
   sqlite3 *db = openDb("dirsync.db", RW);
   int n0;
   CHECK(db != 0, "open");
   if( !db ) return;
-  run(db, "create table t(a)");
+  CHECK(run(db, "create table t(a)") == 0, "create");
   n0 = os_test_dir_syncs;
-  run(db, "pragma synchronous=FULL; insert into t values(1)");
+  CHECK(run(db, "pragma synchronous=FULL; insert into t values(1)") == 0, "FULL insert");
   CHECK(os_test_dir_syncs == n0, "FULL: no directory sync (%d)", os_test_dir_syncs - n0);
-  run(db, "pragma synchronous=EXTRA; insert into t values(2)");
+  CHECK(run(db, "pragma synchronous=EXTRA; insert into t values(2)") == 0, "EXTRA insert");
   CHECK(os_test_dir_syncs > n0, "EXTRA: the journal's deletion synced");
   sqlite3_close(db);
 }

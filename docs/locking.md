@@ -155,9 +155,12 @@ returns before the data is written, so there it is an ordering point, not a guar
 not reliable there: FFS 3.1 never sets the result, so it comes back as junk, including zero. The result is
 therefore ignored for FFS before V43 and checked everywhere else. On dos.library 40 the file system is
 told by its disk type (`ACTION_DISK_INFO`, asked at a file's first sync): `DOS\0` to `DOS\7` is FFS;
-no disk, or an unreadable or non-DOS one, says nothing yet and is asked again at the next sync. An FFS
-43 or later loaded from disk on a 3.1 ROM is still treated as FFS 40, which is the safe side: a refusal is an I/O error (except "packet not
-known"). PFS3 and SFS reply properly when all is well, but not always when the disk fails under them;
+no disk, or an unreadable or non-DOS one, says nothing yet and is asked again at the next sync. A handler
+that does not answer is asked again too, and not believed meanwhile. Elsewhere a refusal is an I/O
+error (except "packet not known"). An FFS 43 or later loaded from disk on a 3.1 ROM is still treated
+as FFS 40, its replies ignored, which is the safe side. The question costs one packet per file (the
+journal is a new file in every transaction) and one per journal deletion under `synchronous=EXTRA`,
+against the commit's dozens of writes and flushes. PFS3 and SFS reply properly when all is well, but not always when the disk fails under them;
 see `docs/durability.md`, which also covers the journal's deletion being flushed under
 `synchronous=EXTRA` (`os_sync_dir`).
 

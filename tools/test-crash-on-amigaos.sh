@@ -9,9 +9,10 @@
 #   SYNC     PRAGMA synchronous for the writer (default EXTRA). With FULL the journal's deletion, which
 #            commits a transaction, is not flushed, so the last commit may be rolled back: allowed then.
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
-#            (default: all three; see docs/durability.md). That a commit is not lost by the library
-#            failing to flush is checked on the host instead (test_dir_sync in test/vfs_test.c).: there the commit in flight at the cut may be
-#            lost after SQLite reported it, and that is counted as the file system's, not a failure
+#            (default: all three; see docs/durability.md): there the commit in flight at the cut may be
+#            lost after SQLite reported it, and that is counted as the file system's, not a failure.
+#            So this test cannot see the library failing to flush the journal's deletion; that SQLite
+#            asks for it is checked on the host (test_dir_sync in test/vfs_test.c).
 # A run passes if the database opens, passes integrity_check, its counter equals its rows, and every
 # transaction the writer was told was committed is there; it counts as the file system's (not a
 # failure) if FFS cannot validate its volume after the cut, or a liar lost the last commit. The machine is the one fs.toml describes (Kickstart 3.1
