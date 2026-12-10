@@ -118,9 +118,11 @@ static void queueRecover(sqlite3_filename path)
 {
   Recover *r = (Recover *)sqlite3_malloc(sizeof(*r));
   sqlite3_mutex *m = listMutex();
+  const char *z;
   if( !r ) return;                                  /* then the next opener recovers it */
   r->path = sqlite3_mprintf("%s", path);
-  r->journal = sqlite3_mprintf("%s", sqlite3_filename_journal(path));   /* the name SQLite gave it */
+  z = sqlite3_filename_journal(path);               /* the name SQLite gave it */
+  r->journal = z ? sqlite3_mprintf("%s", z) : sqlite3_mprintf("%s-journal", path);
   if( !r->path || !r->journal ){ sqlite3_free(r->path); sqlite3_free(r->journal); sqlite3_free(r); return; }
   r->tries = 0;
   sqlite3_mutex_enter(m);
@@ -178,13 +180,13 @@ int amilib_recover_pending(void)
   return yes;
 }
 
-/* Is the journal still on disk? If not, someone has already rolled it back. It is one of ours (abandon()
-** checked), and ours is the default VFS. */
-static int journalExists(const char *journal)
+/* Is the file there? A journal that is not has been rolled back by someone else; a database that is not has
+** been deleted. Both are ours (abandon() checked), and ours is the only VFS, the default. */
+static int fileExists(const char *name)
 {
   sqlite3_vfs *vfs = sqlite3_vfs_find(0);
   int res = 1;                                      /* unsure: try */
-  if( !vfs || vfs->xAccess(vfs, journal, SQLITE_ACCESS_EXISTS, &res)!=SQLITE_OK ) res = 1;
+  if( !vfs || vfs->xAccess(vfs, name, SQLITE_ACCESS_EXISTS, &res)!=SQLITE_OK ) res = 1;
   return res;
 }
 
@@ -210,7 +212,7 @@ void amilib_recover(void)
   while( (r = todo)!=0 ){
     int rc = SQLITE_OK;
     todo = r->next;
-    if( journalExists(r->journal) ){
+    if( fileExists(r->journal) && fileExists(r->path) ){
       sqlite3 *db = 0;
       rc = sqlite3_open_v2(r->path, &db, SQLITE_OPEN_READWRITE, 0);
       if( rc==SQLITE_OK ) rc = sqlite3_exec(db, "SELECT count(*) FROM sqlite_schema", 0, 0, 0);

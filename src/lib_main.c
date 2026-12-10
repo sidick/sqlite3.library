@@ -250,19 +250,29 @@ static void dropToken(struct Opener *o)
 
 static void reapThunk(void *st){ amilib_reap((OpenerState *)st, 0); }
 static void reapDeadThunk(void *st){ amilib_reap((OpenerState *)st, 1); }
-static void recoverThunk(void *unused){ amilib_recover(); }
+/* Recovery runs in whichever program called OpenLibrary, about a database that is not its own: a disk
+** that has gone must not put up a requester in it. */
+static void recoverThunk(void *unused)
+{
+  void *old = os_requesters_off();
+  amilib_recover();
+  os_requesters_on(old);
+}
 static void shutdownThunk(void *unused){ amivfs_close_all(); sqlite3_shutdown(); }
 
 /* A program that is killed closes nothing and never calls CloseLibrary. Find openers whose task
 ** has gone, abandon their connections (releasing their locks, calling none of their code) and drop their
 ** bases. Then roll back from its journal any write one left open (amilib_recover). One that cannot be yet
-** is tried again at a later Open, not at a refused lock: those come many to the second while a program
-** waits, and one comes from recovery's own connection. A write under journal_mode=OFF cannot be undone
+** is tried again at a later Open, or at a pass that finds another dead opener; not at every refused lock,
+** which come many to the second while a program waits, and one from recovery's own connection. A write under journal_mode=OFF cannot be undone
 ** (docs/locking.md). Called when a lock is refused and at every Open, with no library lock held. */
 static void reapDead(int atOpen)
 {
   struct Opener *dead = 0, **pp, *o;
   int found = 0;
+  /* Releasing files and recovering are DOS calls, which a plain Task cannot make. It can still OpenLibrary;
+  ** the next process to do so reaps instead. (A refused lock is always in a process: it made DOS calls.) */
+  if( SysBase->ThisTask->tc_Node.ln_Type!=NT_PROCESS ) return;
   ObtainSemaphore(&gLock);
   for(pp=&gOpeners; (o = *pp)!=0; ){
     if( !openerAlive(o) ){ *pp = o->next; o->next = dead; dead = o; found = 1; }
