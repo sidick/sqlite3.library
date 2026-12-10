@@ -62,9 +62,10 @@ writes made during it had failed.
 (`upstream/devprobe.c`) shows that a `CMD_WRITE` the drive fails comes back with `io_Error` 0, on the
 A1200's IDE with `scsi.device` 40.12 (3.1) and 47.4 (3.2), and on the A3000's SCSI with 40.12; 37.64
 (3.0) gave the same in a run that sent several kinds of request in one boot. With 40.12, on both
-machines, the same holds when the drive has been cut, as in the crash test. The drive's error does reach
-the driver: on the A1200 a failed read is reported (40.12), and on the A3000 so is the same failed write
-sent as `HD_SCSICMD`. `CMD_WRITE` discards it. A file system using `CMD_WRITE` on these drivers
+machines, the same holds when the drive has been cut, as in the crash test. On the A3000 the drive's
+error reaches the driver, since the same failed write sent as `HD_SCSICMD` is reported, and `CMD_WRITE`
+discards it. On the A1200's IDE no failed write is reported by any command (a failed read is), so
+whether the driver discards the error or never checks for it is not known. A file system using `CMD_WRITE` on these drivers
 cannot know that a write failed. On a device that does report the error (Copperline's `copperhf.device`),
 PFS3 (19.2 and 26.0) and SFS both stop at the failed write with their own Retry/Cancel requester, and
 the flush is never reported done.

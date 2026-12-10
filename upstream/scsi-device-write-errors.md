@@ -23,16 +23,17 @@ The numbers are the `io_Error` the device returned. 0 means the failed request w
 
 - **The same after a power cut.** With the drive cut (every request fails from then on), `CMD_WRITE`
   still returns 0, with 40.12 on the A1200 and the A3000. Not run with 37.64 or 47.4.
-- **The drive's error reaches the driver.** On the A3000, the same failed write sent as `HD_SCSICMD`
+- **On the A3000 the drive's error reaches the driver.** The same failed write sent as `HD_SCSICMD`
   comes back with `io_Error` 45 (`HFERR_BadStatus`), CHECK CONDITION and the sense key that was injected
-  (3, MEDIUM ERROR; 2, NOT READY). Through `CMD_WRITE` it comes back as success. On the A1200's IDE a
-  failed `CMD_READ` is reported (`io_Error` 3, after the driver retried it 10 times).
+  (3, MEDIUM ERROR; 2, NOT READY). Through `CMD_WRITE` it comes back as success: the error is discarded.
+- **On the A1200's IDE no failed write is reported by any command.** Whether the driver discards the
+  error or never checks the drive's status after a write was not established. A failed `CMD_READ` is
+  reported (`io_Error` 3), after 11 tries (33 reads at the drive for 3 requests).
 - **3.0** (`scsi.device` 37.64, A1200) gave the same for `CMD_WRITE`, `HD_SCSICMD` and `CMD_READ` in an
   earlier run that sent them all in one boot, so that its counts do not show each request arriving.
-- **Writes are not retried.** Each failed write reached the drive once: three requests, three failed
-  writes, for every write in the table (40.12 and 47.4; 37.64 was not run one request per boot). Reads
-  are: a failed `CMD_READ` is tried 10 times. (An earlier draft read a write retry into 3.2's counts;
-  that run had sent four kinds of write in one boot.)
+- **Writes are not retried.** Each failed write that reached the drive did so once: three requests,
+  three failed writes, for each 0 and 45 in the table. (An earlier draft read a write retry into 3.2's
+  counts; that run had sent four kinds of write in one boot.)
 - **3.2's driver supports TD64 and NSD** (`NSCMD_DEVICEQUERY` lists commands 0x18 to 0x1C and 0xC000 to
   0xC003), and a failed write through them is reported done as well.
 
