@@ -5,7 +5,7 @@
 #   NO_VBCC    skip the vbcc client run (it needs the system math libraries)
 #   STACK      the caller's stack in bytes (default 262144; the library must also work with 4096)
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
-make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/abi_client_vbcc build/amiga/lib_dead build/amiga/launcher > /dev/null || exit 1
+make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/lib_dead build/amiga/launcher ${NO_VBCC:-build/amiga/abi_client_vbcc} > /dev/null || exit 1
 make build/host/abi_ref > /dev/null && build/host/abi_ref > build/host/abi_ref.out
 : ${ROM:=$HOME/src/volamos/assets/amiga-os-310-a1200.rom}
 RUN=${RUN:-build/libtest}; rm -rf $RUN; mkdir -p $RUN/libs
@@ -25,15 +25,15 @@ diff build/host/abi_ref.out $RUN/client.log > $RUN/diff.txt && echo "real Kickst
 # The same client built with vbcc, a second compiler: 64-bit values, doubles and callbacks cross as the SFD says.
 # vbcc's own double arithmetic calls the system math libraries (-lmieee opens both), so this run, unlike the one above, has them.
 : ${MATHLIB:=$HOME/amiga/wb314/full/Libs/mathieeedoubbas.library}
-if [ -f $MATHLIB ]; then
+if [ -n "$NO_VBCC" ]; then
+  echo "vbcc client not run on Kickstart (NO_VBCC set)"
+elif [ -f $MATHLIB ] && [ -f $(dirname $MATHLIB)/mathieeedoubtrans.library ]; then
   V=$RUN/vbcc; rm -rf $V; mkdir -p $V/libs
   cp build/amiga/sqlite3.library $MATHLIB $(dirname $MATHLIB)/mathieeedoubtrans.library $V/libs/ && cp build/amiga/abi_client_vbcc build/amiga/launcher $V/
   copperline --model A1200 --fast 8M --noaudio --run $V/launcher --run-args "--log RunProg:vbcc.log RunProg:abi_client_vbcc" \
     --run-stack ${STACK:-262144} --exit-on-return --screenshot-after 400 $V/end.png $ROM > /dev/null 2> $V/err.txt
   diff build/host/abi_ref.out $V/vbcc.log > $V/diff.txt && echo "real Kickstart, vbcc client: transcript identical to the host reference" \
     || { echo "vbcc client DIFFERS (see $V/diff.txt):"; head -10 $V/diff.txt; exit 1; }
-elif [ -n "$NO_VBCC" ]; then
-  echo "vbcc client not run on Kickstart (NO_VBCC set)"
 else
   echo "vbcc client: no $MATHLIB to give it (and mathieeedoubtrans.library beside it); set MATHLIB, or NO_VBCC=1 to skip"; exit 1
 fi

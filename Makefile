@@ -7,7 +7,8 @@ B       = build/host
 .PHONY: test-abi-volamos test-softfloat-68k test-host test-lockmgr test-localtime test-softfloat test-softfloat-full test-tsan test-asan clean
 test-host: test-lockmgr test-localtime test-softfloat $(B)/vfs_test
 	$(B)/vfs_test
-	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ] && command -v volamos >/dev/null; then $(MAKE) test-softfloat-68k test-abi-volamos; else echo 'test-softfloat-68k and test-abi-volamos skipped: need the 68k toolchain and volamos'; fi
+	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ] && command -v volamos >/dev/null; then $(MAKE) test-softfloat-68k; else echo 'test-softfloat-68k skipped: needs the 68k toolchain and volamos'; fi
+	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ] && [ -x $(TOOLCHAIN)/bin/vc ] && command -v volamos >/dev/null; then $(MAKE) test-abi-volamos; else echo 'test-abi-volamos skipped: needs the 68k toolchain, vbcc and volamos'; fi
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) test-abi; else echo 'test-abi skipped: no 68k toolchain at $(TOOLCHAIN)'; fi
 
 test-localtime: test/localtime_test.c src/os_time.c
