@@ -10,9 +10,13 @@
 : ${ROM:=$HOME/src/volamos/assets/amiga-os-310-a1200.rom} ${TOOLCHAIN:=/opt/m68k-amigaos-gcc-16.2}
 # abs PATH: PATH made absolute (the script changes directory, and WORK and ROM go into TOML)
 abs(){ (CDPATH= cd -- "$(dirname -- "$1")" > /dev/null && printf '%s/%s\n' "$(pwd -P)" "$(basename -- "$1")"); }
-case $WORK$ROM in *[\"\\[:cntrl:]]*) echo "WORK and ROM: no quote, backslash or control character (they go into TOML strings)"; exit 1;; esac
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" > /dev/null && pwd -P); mkdir -p "$WORK/run" || exit 1
-WORK=$(abs "$WORK") && ROM=$(abs "$ROM") && FORMAT=$(abs "$FORMAT") && PFS3=$(abs "$PFS3") && SFS=$(abs "$SFS") || exit 1
+WORK=$(CDPATH= cd -- "$WORK" > /dev/null && pwd -P) && ROM=$(abs "$ROM") && FORMAT=$(abs "$FORMAT") &&
+  PFS3=$(abs "$PFS3") && SFS=$(abs "$SFS") || exit 1
+# checked as absolute, the form they are written in: the crash test's rule for WORK, and for ROM no
+# quote, backslash or control character (TOML strings)
+case $WORK in *[!A-Za-z0-9/._+,:@=-]*) echo "WORK=$WORK: letters, digits and / . _ + , : @ = - only"; exit 1;; esac
+case $ROM in *[\"\\[:cntrl:]]*) echo "ROM=$ROM: no quote, backslash or control character"; exit 1;; esac
 cd "$WORK" || exit 1
 rm -f run/*.log fs.hdf ffs.adf fs-base.toml fs.toml
 $TOOLCHAIN/bin/m68k-amigaos-gcc -Os -m68020-60 -noixemul -o run/fsprobe "$HERE/fsprobe.c" || exit 1
