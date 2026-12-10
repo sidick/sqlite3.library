@@ -150,8 +150,10 @@ static struct Library *LibOpen(struct Library *base __asm("a6"))
 {
   struct Master *m = (struct Master *)base;
   struct Opener *o;
+  Forbid();
   m->lib.lib_OpenCnt++;                       /* keeps it from being expunged while we work */
   m->lib.lib_Flags &= ~LIBF_DELEXP;
+  Permit();
   reapDead();                                 /* openers that died since: their locks go now (no lock held) */
   ObtainSemaphore(&gLock);
   o = (struct Opener *)MakeLibrary((APTR)amilib_vectors, 0, 0, sizeof(struct Opener), 0);
@@ -273,8 +275,8 @@ static void reapHook(void){ reapDead(); }
 static BPTR LibClose(struct Library *base __asm("a6"))
 {
   struct Opener *o = (struct Opener *)base, **pp;
-  struct Master *m = o->master;
-  int found = 0;
+  struct Master *m;
+  int found = 0, count;
   /* Take it out of the list first. If the reaper got there before us (its task went, and another task
   ** was still holding the base), it has already closed the connections and freed the base: touch nothing. */
   ObtainSemaphore(&gLock);
@@ -283,13 +285,14 @@ static BPTR LibClose(struct Library *base __asm("a6"))
   }
   ReleaseSemaphore(&gLock);
   if( !found ) return 0;
+  m = o->master;                              /* only now: before this the base may have been freed */
   amilib_run(reapThunk, &o->state);           /* what it left open, rolled back and closed */
   dropToken(o);
   freeBase(&o->lib);
   Forbid();
-  m->lib.lib_OpenCnt--;
-  Permit();
-  if( m->lib.lib_OpenCnt==0 && (m->lib.lib_Flags & LIBF_DELEXP) ) return LibExpunge(&m->lib);
+  count = --m->lib.lib_OpenCnt;               /* the count and the decision are one step: two closers */
+  Permit();                                   /* must not both see zero */
+  if( count==0 && (m->lib.lib_Flags & LIBF_DELEXP) ) return LibExpunge(&m->lib);
   return 0;
 }
 
