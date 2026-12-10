@@ -32,11 +32,9 @@
 #            Or ide: the A1200's IDE, through the ROM's scsi.device, which does not report them
 #            (docs/durability.md); that shows what the ROM's driver loses, judging consistency only.
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
-#            (default: all three on ide, none on copperhf; docs/durability.md). On ide that is the ROM's
-#            scsi.device, which also reports writes done after the cut without sending them, so the
-#            writer can go on committing to a dead disk for a while: a loss of any number of commits
-#            is then the file system's (in truth the driver's) rather than a failure, as long as the
-#            database is consistent. The library's flushing is judged on copperhf, not here.
+#            (default: all three on ide; none on copperhf, where setting it is refused): any number of
+#            lost commits is then the file system's (in truth the ROM driver's), not a failure, as
+#            long as the database is consistent.
 # Results counted as the file system's, not failures: those losses on a liar, and an FFS volume its
 # validator cannot repair after the cut (the verdict underneath is shown with it), when the checker
 # finished (it turns off requesters, so a volume it cannot write to fails rather than blocks). A
@@ -51,7 +49,7 @@
 TARGET=$(echo "$TARGET" | tr A-Z a-z)
 case $TARGET in
   ide)      : ${LIARS=FFS0 PFS0 SFS0};;
-  copperhf) : ${LIARS=};;
+  copperhf) [ -n "$LIARS" ] && { echo "LIARS=$LIARS: not on copperhf, where any lost commit fails"; exit 1; };;
   *)        echo "TARGET=$TARGET: ide or copperhf"; exit 1;;
 esac
 : ${LIMIT:=3600}
@@ -69,7 +67,7 @@ boot(){
   R=$WORK/crash/$TARGET-$SYNC-$2-$1; rm -rf $R; mkdir -p $R/libs
   cp build/amiga/sqlite3.library $R/libs/ && cp build/amiga/crash_test build/amiga/launcher $R/ && cp $WORK/fs.hdf $R/fs.hdf || exit 1
   if [ $TARGET = copperhf ]; then                       # fs.toml without its [ide] section, and the disk on copperhf
-    awk '/^\[/ { skip = ($0 ~ /^\[ide\]([ \t#]|$)/) } !skip' $WORK/fs.toml > $R/fs.toml
+    awk '/^[ \t]*\[[^]]*\][ \t]*(#.*)?$/ { skip = ($0 ~ /^[ \t]*\[[ \t]*ide[ \t]*\]/) } !skip' $WORK/fs.toml > $R/fs.toml
     printf '[copperhf]\nunit0 = "%s"\n' "$R/fs.hdf" >> $R/fs.toml
   else
     sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
@@ -204,7 +202,7 @@ for fs in $FS; do
     verdict=$(echo "$line" | awk -v c=${committed:-0} -v full=$([ "$LEVEL" = 2 ] && echo 1 || echo 0) -v liar=$liar '{
       ic=$3; sub(";","",ic); n=$5+0; rows=$7+0; last=$9+0; c+=0;
       if (n<0 && rows<0) { n=0; rows=0; last=0 }
-      if (ic=="none") { if (c==0) print "ok (no database, and nothing was committed)"; else print "MISSING"; exit }
+      if (ic=="none") { if (c==0) print "ok (no database, and nothing was committed)"; else if (liar) print "fs: lost the database file (on a liar)"; else print "MISSING"; exit }
       if (ic!="ok") print "CORRUPT"; else if (n!=rows) print "INCONSISTENT"
       else if (rows!=last) print "GAP";
       else if (last==c-1 && full) print "ok (the last commit rolled back, as FULL allows)";

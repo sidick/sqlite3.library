@@ -56,7 +56,8 @@ in its code moves where in a commit each cut lands: earlier builds lost PFS3's l
 13 with `EXTRA` and SFS's in 0 to 2, never more than one. (One SFS `copperhf.device` run's emulator
 was killed from outside after its check had passed; it passed again when rerun.)
 
-**SQLite has not been found at fault in any run.** Every database that could be read was consistent.
+**SQLite has not been found at fault in any run** (judged on `copperhf.device`, where a lost commit
+fails the run; on IDE only consistency is judged). Every database that could be read was consistent.
 Every reported commit that went missing, apart from the one `FULL` allows, did so where SQLite was told
 that data was on the disk when it was not: by FFS's flush, and for PFS3 and SFS by the ROM's
 `scsi.device`, which reports failed writes as done (below).
@@ -91,13 +92,12 @@ is not known. A file system using `CMD_WRITE` on these drivers cannot know that 
 device that does report the error (Copperline's `copperhf.device`), PFS3 (19.2 and 26.0) and SFS both
 stop at the failed write with their own Retry/Cancel requester, and the flush is never reported done.
 
-SQLite trusts the flush. That is all a program can do: its commit is durable only if the flush
-before it was. So on these drivers, the transaction being committed at the moment of the cut can be
-reported committed and then be missing after the reboot. Under `FULL` that can come on top of the
-rollback `FULL` allows, two in all (SFS, above). After the cut the driver goes on reporting writes done
-without sending them to the drive (`upstream/scsi-device-write-errors.md`), so a commit started then
-can be reported too. The database is still
-consistent. On `copperhf.device` no such loss happened (Results).
+SQLite trusts the flush. That is all a program can do: its commit is durable only if the flush before
+it was. So on these drivers, the transaction being committed at the moment of the cut can be reported
+committed and then be missing after the reboot. Under `FULL` that can come on top of the rollback
+`FULL` allows, two in all (SFS, above). After the cut the driver goes on reporting writes done without
+sending them to the drive (`upstream/scsi-device-write-errors.md`), so a commit started then can be
+reported too. The database is still consistent. On `copperhf.device` no such loss happened (Results).
 
 Why the two file systems lose different numbers was not looked into. Not ours to fix, nor the file
 systems': see "To report upstream" below.

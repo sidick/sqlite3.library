@@ -633,8 +633,8 @@ Done so far (design in `docs/interface.md`, `docs/locking.md`, `docs/stack.md`,
   journal's deletion to be flushed (now done). On a driver that reports failed
   writes (Copperline's copperhf.device, the test's default), PFS3 and SFS with
   `EXTRA` lost no commit in 13 cuts each. Through the ROM's scsi.device, which
-  reports a failed write as done (accepted, not ours to fix), the commit in
-  flight at the cut can be lost. FFS 40 is not crash-safe itself:
+  reports a failed write as done (accepted, not ours to fix), commits reported
+  at the cut can be lost (one in up to 11 of 13 runs, two in 3 with `FULL`). FFS 40 is not crash-safe itself:
   most cuts leave a volume its validator cannot repair. The flush reply is now
   checked on every file system except FFS before V43, not only from dos.library 43.
   Not yet run: PhxFS, and fstest.
