@@ -98,3 +98,12 @@ $(B)/lib_dead: test/lib_dead.c $(GEN)/sqlite3.h
 # The shipped soft-float object on the 68k, against vectors the host's hardware made (make test-softfloat-68k in Makefile).
 $(B)/softfloat_68k: test/softfloat_68k.c $(B)/softfloat.o
 	$(CC) -Os $(CPU) -Wall -o $@ test/softfloat_68k.c $(B)/softfloat.o
+
+# ---- the boundary client built with vbcc, a second compiler ---------------------------------------
+# The toolchain's vc.config names the build machine's directories; this is a copy pointing at TOOLCHAIN.
+# vbcc's own soft-float calls the system math library; the point here is the call boundary, not the arithmetic.
+$(B)/vbcc.config: $(TOOLCHAIN)/bin/vc.config
+	sed 's#/Users/runner/m68k-amigaos-gcc-16.2#$(TOOLCHAIN)#g' $< > $@
+
+$(B)/abi_client_vbcc: test/abi_client.c $(GEN)/sqlite3.h $(GEN)/inline/sqlite3_vbcc.h $(B)/vbcc.config
+	$(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c -lmieee

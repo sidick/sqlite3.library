@@ -186,6 +186,7 @@ gen-sfdc: gen
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=proto  -o $(GEN)/proto/sqlite3.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i $(GEN)/sqlite3.sfd
+	$(TOOLCHAIN)/bin/sfdc -q --target=m68kvbcc-unknown-amigaos --mode=macros -o $(GEN)/inline/sqlite3_vbcc.h $(GEN)/sqlite3.sfd
 
 test-abi-68k: gen gen-sfdc
 	$(TOOLCHAIN)/bin/m68k-amigaos-gcc -noixemul -m68020-60 -msoft-float -Os -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc \
@@ -201,3 +202,14 @@ FORCE:
 .PHONY: check-defined
 check-defined: build/amiga/sqlite3.o
 	$(TOOLCHAIN)/bin/m68k-amigaos-nm --defined-only $< | awk '$$2~/[TDBR]/{print $$3}' | sed 's/^_//' | sort | diff - interface/defined.txt && echo "defined.txt matches the 68k object"
+
+# The boundary client built with gcc and with vbcc, run against the real 68k library under volamos with a 4 KB
+# stack, and compared with the host reference. (tools/test-lib-on-amigaos.sh does the same on Kickstart 3.1.)
+test-abi-volamos: gen-sfdc $(B)/abi_ref
+	$(B)/abi_ref > $(B)/abi_ref.out
+	$(MAKE) -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/abi_client_vbcc
+	@mkdir -p build/vlib && cp build/amiga/sqlite3.library build/vlib/
+	@for c in abi_client abi_client_vbcc; do \
+	  (cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib amiga/$$c) > $(B)/$$c.out 2>&1; \
+	  diff $(B)/abi_ref.out $(B)/$$c.out > /dev/null && echo "abi: $$c (68k, volamos, 4 KB stack) identical to the host reference" \
+	    || { echo "abi: $$c differs from the host reference"; diff $(B)/abi_ref.out $(B)/$$c.out | head; exit 1; }; done

@@ -81,8 +81,14 @@ differs from what the lists generate, or if a `SQLITE_DBCONFIG_*` option is neit
 upstream's header and the amalgamation, and against the generated header with every call going through
 the library entries with its arguments split into halves. The two transcripts must match. Swapping the
 halves of one argument in the generated code makes them differ (checked when it was written).
-`make test-abi-68k` compiles the client for the 68k against the sfdc inline stubs. The same client runs
-against the real library once it exists.
+`make test-abi-68k` compiles the client for the 68k against the sfdc inline stubs.
+
+`make test-abi-volamos` and `tools/test-lib-on-amigaos.sh` run that client, built with **gcc and with vbcc**, against the
+real `sqlite3.library`, with a 4 KB caller stack, under volamos and on Kickstart 3.1, and compare the transcript with
+the host's. Both give it exactly, so 64-bit values, doubles, callbacks and the two compilers' calling code all agree
+with the SFD. (vbcc's own conversion of a double literal can differ in the last place, so the client builds its test
+doubles from bit patterns. The toolchain's `vc.config` names the build machine's directories; the Makefile uses a
+copy pointing at the toolchain, and vbcc's `-lmieee` needs `mathieeedoubbas` and `mathieeedoubtrans` in `LIBS:`.)
 
 ## Using a library function by name
 

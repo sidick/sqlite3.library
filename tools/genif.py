@@ -475,14 +475,21 @@ static __inline double sqlite3__djoin(ULONG hi, ULONG lo){
 /* Wrappers are inline in client code; the link library compiles them once. */
 #ifdef SQLITE3_BUILD_STUBS
 #  define SQLITE3_WRAP
-#else
+#elif defined(__GNUC__)
 #  define SQLITE3_WRAP static __inline
+#else
+#  define SQLITE3_WRAP static inline          /* vbcc (C99) */
 #endif
 
 #if defined(SQLITE3_HOST_ABI)
 #  include "host_calls.h"            /* the ABI test: entries called directly */
 #elif defined(SQLITE3_BUILD_STUBS)
 #  include <clib/sqlite3_protos.h>   /* sfdc --mode=clib: the entries as functions */
+#elif defined(__VBCC__)
+struct Library;
+extern struct Library *SQLite3Base;  /* set by OpenLibrary("sqlite3.library", ...) */
+#  include <proto/exec.h>
+#  include <inline/sqlite3_vbcc.h>   /* sfdc --target=m68kvbcc-unknown-amigaos --mode=macros */
 #else
 struct Library;
 extern struct Library *SQLite3Base;  /* set by OpenLibrary("sqlite3.library", ...) */

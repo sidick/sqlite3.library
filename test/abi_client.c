@@ -76,9 +76,15 @@ static void test_values(sqlite3 *db)
   sqlite3_stmt *st;
   static const sqlite3_int64 i64s[] = { 0, 1, -1, 0x7fffffffLL, 0x80000000LL, -0x80000000LL,
     0xffffffffLL, 0x100000000LL, 0x123456789abcdef0LL, 0x7fffffffffffffffLL, (-0x7fffffffffffffffLL-1) };
-  static const double dbls[] = { 0.0, -0.0, 1.0, -1.5, 3.141592653589793, 1e300, -1e-300,
-    4.9e-324, 1.7976931348623157e308, 123456789.987654321 };
+  /* Doubles as exact bit patterns: a compiler's own conversion of a literal like 1e300 can differ in the last
+  ** place (vbcc's does), and the point here is what crosses the boundary, not how a compiler parses text. */
+  static const unsigned long hi[] = { 0x00000000UL, 0x80000000UL, 0x3FF00000UL, 0xBFF80000UL, 0x400921FBUL,
+    0x7E37E43CUL, 0x81A56E1FUL, 0x00000000UL, 0x7FEFFFFFUL, 0x419D6F34UL };
+  static const unsigned long lo[] = { 0x00000000UL, 0x00000000UL, 0x00000000UL, 0x00000000UL, 0x54442D18UL,
+    0x8800759CUL, 0xC2F8F359UL, 0x00000001UL, 0xFFFFFFFFUL, 0x54000000UL };
+  double dbls[sizeof(hi)/sizeof(hi[0])];
   unsigned i;
+  for(i=0;i<sizeof(hi)/sizeof(hi[0]);i++){ unsigned long long b = ((unsigned long long)hi[i] << 32) | lo[i]; memcpy(&dbls[i], &b, 8); }
   CHECK(sqlite3_prepare_v2(db, "INSERT INTO t(i,d) VALUES(?1,?2)", -1, &st, 0)==SQLITE_OK);
   for(i=0;i<sizeof(i64s)/sizeof(i64s[0]);i++){
     sqlite3_reset(st);
@@ -189,7 +195,7 @@ static void test_serialize(sqlite3 *db)
   sqlite3_close(db2);
 }
 
-#ifdef __mc68000__
+#if defined(__mc68000__) || defined(__VBCC__)      /* gcc or vbcc for the 68k */
 #include <proto/exec.h>
 struct Library *SQLite3Base;
 #define OPEN_LIB() ((SQLite3Base = OpenLibrary("sqlite3.library", 1)) != 0)
