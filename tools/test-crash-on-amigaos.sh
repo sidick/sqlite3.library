@@ -6,7 +6,8 @@
 #            5 transactions and fail none. This is where the library's own commit path is judged:
 #            under EXTRA, a journal directory that cannot be locked, or a flush the file system
 #            refuses where its reply is believed (docs/locking.md, Sync), fails every commit. With
-#            FULL there is no journal flush to judge, and the line says so.
+#            FULL there is no flush of the journal's deletion to judge (the files' own flushes still
+#            are), and the line says so.
 #   cut N    cuts the disk after N writes, resets, and lets the same program check the database. It
 #            passes if the database opens, passes integrity_check, its counter equals its rows, and
 #            every transaction the writer was told was committed is there, less at most the one in
@@ -25,7 +26,8 @@
 # Results counted as the file system's, not failures: that loss on a liar, and an FFS volume its
 # validator cannot repair after the cut (the verdict underneath is shown with it). So the cut runs
 # cannot see a flush that was sent but lost; that SQLite asks for it is checked on the host
-# (test_dir_sync in test/vfs_test.c), and that it is sent, by the control run.
+# (test_dir_sync in test/vfs_test.c); the control run catches a journal flush that cannot be sent or
+# is refused, not one that is skipped.
 : ${WORK:?directory with fs.toml and fs.hdf from research/phase0/fs-matrix.sh}
 : ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${LIARS=FFS0 PFS0 SFS0}
 : ${CUTS=40 97 151 230 333 418 560 702 876 1033 1500 2222 3001}
@@ -49,13 +51,18 @@ boot(){
 }
 ctl(){ copperline-ctl --info $R/ccp.json "$@"; }
 stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
+# the synchronous level the writer had (2 FULL, 3 EXTRA), however SYNC was spelt
+level(){ sed -n 's/^setup [0-9-]* synchronous \([0-9]*\).*/\1/p' $R/write.log 2>/dev/null; }
 
 for fs in $FS; do
   liar=0; case " $LIARS " in *" $fs "*) liar=1;; esac
 
   # The control run: the library's commits must work on this file system.
   if boot control $fs; then
-    ctl run_until '{"seconds":20}' > /dev/null; ctl run_until '{"seconds":20}' > /dev/null   # past the program's load stop
+    now=0; k=0                                     # stops on the way (the program's load) end a call early
+    while [ ${now%%.*} -lt 20 ] && [ $k -lt 10 ]; do
+      now=$(ctl run_until '{"seconds":20}' | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p'); now=${now:-0}; k=$((k+1))
+    done
     stop
     setup=$(sed -n 's/^setup \([0-9-]*\).*/\1/p' $R/write.log 2>/dev/null)
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
@@ -63,7 +70,7 @@ for fs in $FS; do
     if [ "$setup" != 0 ]; then verdict="CONTROL FAILED: setup ${setup:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
     elif [ "$nfailed" -gt 0 ]; then verdict="CONTROL FAILED: $nfailed commits failed ($(grep -m1 '^failed' $R/write.log))"
     elif [ "$ncommit" -lt 5 ]; then verdict="CONTROL FAILED: only $ncommit commits by 20 seconds after power-on"
-    elif [ $SYNC != EXTRA ]; then verdict="ok (no journal flush to check with $SYNC)"
+    elif [ "$(level)" != 3 ]; then verdict="ok (no flush of the journal's deletion to check with $SYNC)"
     else verdict="ok"; fi
     printf '%-5s %-5s control, no fault: %d commits, %d failed => %s\n' $SYNC $fs $ncommit $nfailed "$verdict"
   else
@@ -92,19 +99,20 @@ for fs in $FS; do
     # Counter and rows -1: the tables are not there (the setup had not committed). "integrity none":
     # no database file, right only if nothing was committed. At most one loss is allowed, the commit
     # in flight at the cut, with FULL or on a liar (both are that same commit, so never two).
-    verdict=$(echo "$line" | awk -v c=${committed:-0} -v sync=$SYNC -v liar=$liar '{
+    verdict=$(echo "$line" | awk -v c=${committed:-0} -v full=$([ "$(level)" = 2 ] && echo 1 || echo 0) -v liar=$liar '{
       ic=$3; sub(";","",ic); n=$5+0; rows=$7+0; last=$9+0; c+=0;
       if (n<0 && rows<0) { n=0; rows=0; last=0 }
       if (ic=="none") { if (c==0) print "ok (no database, and nothing was committed)"; else print "MISSING"; exit }
       if (ic!="ok") print "CORRUPT"; else if (n!=rows) print "INCONSISTENT"
       else if (rows!=last) print "GAP";
-      else if (last<c-1 || (last<c && sync!="FULL" && !liar)) print "LOST " c-last;
-      else if (last<c && sync=="FULL") print "ok (the last commit rolled back, as FULL allows)";
+      else if (last<c-1 || (last<c && !full && !liar)) print "LOST " c-last;
+      else if (last<c && full) print "ok (the last commit rolled back, as FULL allows)";
       else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK"
     if [ $cut = no ]; then
       if grep -q 'giving up' $R/write.log 2>/dev/null; then verdict="NO CUT (the writer gave up first); $verdict"
+      elif ! grep -q '^setup 0' $R/write.log 2>/dev/null; then verdict="NO CUT (the writer never set up: $(head -1 $R/write.log 2>/dev/null)); $verdict"
       else verdict="NO CUT (fewer than $n writes in 900 seconds); $verdict"; fi
     fi
     err=$(grep '^error:' $R/check.log 2>/dev/null); [ -n "$err" ] && verdict="$verdict; $err"
