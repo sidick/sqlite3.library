@@ -179,39 +179,57 @@ int os_open(const char *zFull, int rw, int create, int excl, OsFile **pp, sqlite
   return OS_OK;
 }
 
-int os_reopen_rw(OsFile *f){
+int os_filesize(OsFile *f, sqlite3_int64 *pSize){
+  struct FileInfoBlock *fib;
+  int rc = OS_IO;
+  if( !f->fh ) return OS_IO;
+  fib = AllocDosObject(DOS_FIB, 0);
+  if( fib ){
+    if( ExamineFH(f->fh, fib) ){ *pSize = fib->fib_Size; rc = OS_OK; }
+    FreeDosObject(DOS_FIB, fib);
+  }
+  return rc;
+}
+
+int os_reopen_rw(OsFile *f, sqlite3_int64 *pSize){
   BPTR lock, fh;
   struct FileInfoBlock *fib;
   int rc = OS_OK;
-  LONG err;
 
   /* Our shared hold has to go before an exclusive one can be taken. For a moment the file is
-  ** unheld: if another program grabs it, we report busy and take the shared hold back. */
+  ** unheld: if another program grabs it, we report busy and take the shared hold back. If even that
+  ** fails the handle stays 0 and the file is unusable (every call below checks). */
   Close(f->fh);
   f->fh = 0;
+  f->pos = -1;
   lock = Lock((STRPTR)f->path, EXCLUSIVE_LOCK);
   if( lock ){
     fib = AllocDosObject(DOS_FIB, 0);
-    if( fib && Examine(lock, fib) && ((fib->fib_Protection & FIBF_WRITE) || volume_protected(lock)) ){
+    if( !fib || !Examine(lock, fib) ){
+      rc = OS_IO;
+    }else if( (fib->fib_Protection & FIBF_WRITE) || volume_protected(lock) ){
       rc = OS_RDONLY;
     }
-    if( fib ) FreeDosObject(DOS_FIB, fib);
     if( rc == OS_OK ){
+      *pSize = fib->fib_Size;                        /* the size now: the file was unheld a moment ago */
       fh = OpenFromLock(lock);
-      if( fh ){ f->fh = fh; f->rw = 1; f->pos = -1; return OS_OK; }
+      if( fh ){ FreeDosObject(DOS_FIB, fib); f->fh = fh; f->rw = 1; f->pos = 0; return OS_OK; }
       rc = map_error(IoErr());
     }
+    if( fib ) FreeDosObject(DOS_FIB, fib);
     UnLock(lock);
   }else{
-    err = IoErr();
-    rc = map_error(err);
+    rc = map_error(IoErr());
   }
-  f->fh = Open((STRPTR)f->path, MODE_OLDFILE);
-  f->pos = -1;
-  return f->fh ? rc : OS_IO;
+  f->fh = Open((STRPTR)f->path, MODE_OLDFILE);       /* back to the shared hold */
+  f->pos = 0;
+  if( !f->fh ) return OS_IO;
+  if( os_filesize(f, pSize) ) return OS_IO;
+  return rc;
 }
 
 static int seek_to(OsFile *f, sqlite3_int64 off){
+  if( !f->fh ) return OS_IO;
   if( f->pos != (LONG)off ){
     if( Seek(f->fh, (LONG)off, OFFSET_BEGINNING) < 0 ){ f->pos = -1; return OS_IO; }
     f->pos = (LONG)off;
@@ -250,6 +268,7 @@ int os_truncate(OsFile *f, sqlite3_int64 size){
   struct FileInfoBlock *fib;
   LONG r;
   int rc = OS_IO;
+  if( !f->fh ) return OS_IO;
   f->pos = -1;
   SetIoErr(0);
   r = SetFileSize(f->fh, (LONG)size, OFFSET_BEGINNING);
@@ -264,16 +283,30 @@ int os_truncate(OsFile *f, sqlite3_int64 size){
 }
 
 /* dos.library's Flush() only empties the handle's own buffer. The file system flushes when it is
-** sent ACTION_FLUSH. All five file systems tested accept it; FFS before V43 returns before the
-** data is written, so there it is an ordering point rather than a guarantee. */
+** sent ACTION_FLUSH. All five file systems tested accept it; FFS before V43 returns before the data
+** is written, so there it is an ordering point rather than a guarantee.
+**
+** Whether the reply can be believed is another matter. FFS in Kickstart 3.1 does not set the result at
+** all: DoPkt() hands back whatever was there, which was a different non-zero number from one program to
+** the next, and, in the middle of a transaction, zero with no error (measured on real Kickstart 3.1; see
+** research/findings.md). Treating that as a refusal made every commit on FFS fail. So the result is
+** examined only on dos.library 43 and later (OS 3.2), where FFS replies properly, and then a refusal is an
+** I/O error unless it is "packet not known", which a handler lacking the packet cannot do better than. */
 int os_sync(OsFile *f, int full){
-  struct FileHandle *fh = (struct FileHandle *)BADDR(f->fh);
-  if( fh && fh->fh_Type ) DoPkt(fh->fh_Type, ACTION_FLUSH, 0, 0, 0, 0, 0);
+  struct FileHandle *fh;
+  if( !f->fh ) return OS_IO;
+  fh = (struct FileHandle *)BADDR(f->fh);
+  if( fh && fh->fh_Type ){
+    LONG res;
+    SetIoErr(0);
+    res = DoPkt(fh->fh_Type, ACTION_FLUSH, 0, 0, 0, 0, 0);
+    if( ((struct Library *)DOSBase)->lib_Version >= 43 && !res && IoErr() != ERROR_ACTION_NOT_KNOWN ) return OS_IO;
+  }
   return OS_OK;
 }
 
 int os_close(OsFile *f){
-  Close(f->fh);
+  if( f->fh ) Close(f->fh);
   FreeVec(f->path);
   FreeVec(f);
   return OS_OK;
@@ -380,8 +413,13 @@ void os_random(int n, unsigned char *z){
   struct DateStamp ds;
   ULONG x;
   DateStamp(&ds);
+  /* SQLite uses this once, to seed its own generator, so it only has to differ between runs and between
+  ** tasks. The clock ticks at 50 Hz, so add what changes faster: the task switch and idle counts. */
   x = (ULONG)ds.ds_Days * 2654435761UL ^ (ULONG)ds.ds_Minute * 40503UL ^ (ULONG)ds.ds_Tick * 69069UL
-      ^ (ULONG)FindTask(0) ^ (++counter * 2246822519UL);
+      ^ (ULONG)FindTask(0) ^ (++counter * 2246822519UL)
+      ^ (ULONG)SysBase->DispCount * 3266489917UL ^ (ULONG)SysBase->IdleCount * 668265263UL
+      ^ (ULONG)SysBase->Elapsed * 374761393UL;
+  if( x == 0 ) x = 0x9E3779B9UL;                      /* xorshift never leaves zero */
   while( n-- > 0 ){
     x ^= x << 13; x ^= x >> 17; x ^= x << 5;           /* xorshift32 */
     *z++ = (unsigned char)(x >> 11);

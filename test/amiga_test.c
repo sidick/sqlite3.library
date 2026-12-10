@@ -105,7 +105,8 @@ static void test_basic(void){
   sqlite3 *db; TRACE("open");
   db = openDb("basic.db", RW);
   CHECK(db != 0, "open"); TRACE("opened");
-  CHECK(run(db, "create table t(a integer primary key, b text); insert into t values(1,'x'),(2,'y');") == 0, "create"); TRACE("created");
+  { int rc = run(db, "create table t(a integer primary key, b text); insert into t values(1,'x'),(2,'y');");
+    CHECK(rc == 0, "create: %d (%d) %s", rc, db ? sqlite3_extended_errcode(db) : -1, db ? sqlite3_errmsg(db) : "no db"); } TRACE("created");
   CHECK(scalar(db, "select count(*) from t") == 2, "count");
   CHECK(amivfs_open_files() == 1, "one file open: %d", amivfs_open_files());
   sqlite3_close(db);
@@ -299,7 +300,21 @@ static void test_readonly(void){
   rc = b ? run(b, "insert into t values(2)") : -1;
   CHECK(rc == SQLITE_READONLY, "writes are refused: %d", rc);
   sqlite3_close(b);
+  /* the same when another connection already holds the file read-only: it must not matter */
+  { sqlite3 *c = openDb("ro.db", SQLITE_OPEN_READONLY), *d = openDb("ro.db", SQLITE_OPEN_READWRITE);
+    CHECK(c && d, "both open");
+    CHECK(d && sqlite3_db_readonly(d, "main") == 1, "a read-write open alongside a read-only one still falls back to read-only");
+    if( d ) CHECK(run(d, "insert into t values(2)") == SQLITE_READONLY, "and its writes are refused");
+    if( c ) sqlite3_close(c);
+    if( d ) sqlite3_close(d); }
+  /* and a write-capable open alongside a read-only one upgrades the shared handle in place */
   SetProtection((STRPTR)P("ro.db"), 0);
+  { sqlite3 *c = openDb("ro.db", SQLITE_OPEN_READONLY), *d = openDb("ro.db", SQLITE_OPEN_READWRITE);
+    CHECK(c && d, "both open (upgrade)");
+    CHECK(d && run(d, "insert into t values(3)") == 0, "the upgraded connection can write");
+    CHECK(c && scalar(c, "select count(*) from t") == 2, "and the reader sees it");
+    if( c ) sqlite3_close(c);
+    if( d ) sqlite3_close(d); }
 }
 
 static void test_temp_files(void){

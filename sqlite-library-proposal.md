@@ -627,6 +627,10 @@ after release).
   such as FAT or SMB mounts are also unverified, and the library
   should check the hold works (a second open of the same file must be
   refused) and warn or refuse when it does not.
+- **The table mutex is held while a file is opened.** A slow device stalls
+  other tasks' lock calls for the time it takes. Acceptable in Phase 1;
+  to be removed in Phase 2 with an "opening" state on the table entry
+  (`docs/locking.md`, Known limits).
 - **A client killed mid-transaction** leaves lock-table entries behind.
   See the VFS section; the recovery design is a Phase 1 item.
 - **Stack on hostile SQL.** Measured demand is small for ordinary

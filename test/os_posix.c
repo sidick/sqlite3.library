@@ -61,13 +61,19 @@ int os_open(const char *zFull, int rw, int create, int excl, OsFile **pp, sqlite
   f = malloc(sizeof(*f)); f->fd = fd; f->rw = rw; f->path = strdup(zFull);
   *pp = f; *pSize = st.st_size; return OS_OK;
 }
-int os_reopen_rw(OsFile *f){
+int os_filesize(OsFile *f, sqlite3_int64 *pSize){
+  struct stat st;
+  if( fstat(f->fd, &st) ) return OS_IO;
+  *pSize = st.st_size; return OS_OK;
+}
+int os_reopen_rw(OsFile *f, sqlite3_int64 *pSize){
   int fd = open(f->path, O_RDWR);
   if( fd < 0 ) return classify(errno);
   close(f->fd);                            /* drops our shared hold... */
   f->fd = fd;
   if( flock(fd, LOCK_EX | LOCK_NB) < 0 ){ flock(fd, LOCK_SH); return OS_BUSY; }   /* ...so take it back */
-  f->rw = 1; return OS_OK;
+  f->rw = 1;
+  return os_filesize(f, pSize);
 }
 int os_read(OsFile *f, void *buf, int n, sqlite3_int64 off, int *pGot){
   int got = 0;

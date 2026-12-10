@@ -111,8 +111,27 @@ shared library using semaphores has.
 
 `os_sync` sends `ACTION_FLUSH` to the file system (`dos.library`'s `Flush()` only empties the
 handle's buffer). All five file systems accept it. On FFS before V43 (Kickstart 3.1) the packet
-returns before the data is written, so there it is an ordering point, not a guarantee. What survives
-a power cut on each file system is for the crash tests.
+returns before the data is written, so there it is an ordering point, not a guarantee. The reply is also
+not reliable there: FFS 3.1 never sets the result, so it comes back as junk, including zero. The result is
+therefore looked at only on dos.library 43 and later, where a refusal is an I/O error (except "packet not
+known"); before that it is ignored. (A code review suggested checking it everywhere; that broke every
+commit on FFS under 3.1, so it was not kept.)
+
+## Known limits
+
+- **Opening a file holds the library-wide table mutex across the DOS calls** (`Lock`, `Examine`,
+  `OpenFromLock`, and `SameLock` while looking for the file in the table). While one task opens a database
+  on a slow device (a floppy spinning up, a network handler), other tasks' lock, unlock and close calls
+  wait behind it, including calls for unrelated databases. Correct, but not as concurrent as it could be.
+  The fix is an "opening" state on the entry so the mutex can be dropped around the DOS work; planned
+  for Phase 2, when several programs really do share the library. (Found by code review.)
+- **DOS requesters for a path the caller named.** Looking up the directory of a database path can put up
+  "Please insert volume X" if the volume is absent. That is deliberate: it is the standard AmigaDOS
+  behaviour for a path the caller chose, and it lets a user insert the disk. Anything the library
+  chooses for itself (temporary files) is probed with requesters off. A caller that must never be
+  asked, such as an ARexx host running unattended, sets its own `pr_WindowPtr` to -1 before calling,
+  as for any DOS call.
+- **A client killed inside a library call** (see "Clients that disappear").
 
 ## Where it is tested
 

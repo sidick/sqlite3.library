@@ -486,3 +486,15 @@ and `tools/test-exit-on-amigaos.sh` reproduce them from images built by `researc
   `--run-stack 262144`.
 - volamos 0.24 differed from real Kickstart on `PathPart()`; fixed in 0.25 (PR #555). volamos still does not
   enforce locks (issue #554).
+- **`ACTION_FLUSH` replies differ by file system, and FFS 3.1's cannot be trusted** (measured with `DoPkt()` on
+  real Kickstart 3.1, handles from `Open()` and `OpenFromLock()` alike): RAM:, PFS3 and SFS return DOSTRUE
+  (-1) with no error every time. FFS (V40) does not set the result, so `DoPkt()` returns leftovers: a
+  different non-zero number from program to program (e.g. 2742961 or 685595, with `IoErr()` 4), and, inside
+  the test suite in the middle of a transaction, **zero with `IoErr()` 0**. A code review suggested treating
+  a zero result as an I/O error; doing so made every commit on FFS fail with `SQLITE_IOERR_FSYNC`, found by
+  the in-guest tests on real FFS and then traced by printing the reply. The result is therefore examined only
+  on dos.library 43+ (OS 3.2), and ignored before that. As the manual says for versions before V43, FFS
+  replies without waiting for the data, so on FFS a flush is an ordering point only.
+- **An earlier note here blamed FFS test failures on volumes left unvalidated by abruptly ended sessions.** That
+  is a real effect (the "Volume is not validated" requester was seen), but the failures just described were
+  not it; freshly formatted images failed the same way. The test scripts still format FFS volumes fresh.

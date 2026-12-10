@@ -47,8 +47,17 @@ void os_ident_free(OsIdent *p);
 */
 int os_open(const char *zFull, int rw, int create, int excl, OsFile **pp, sqlite3_int64 *pSize);
 
-/* Turn a shared hold into an exclusive one. OS_BUSY if another program has it meanwhile. */
-int os_reopen_rw(OsFile *f);
+/*
+** Turn a shared hold into an exclusive one. OS_BUSY if another program has it meanwhile, OS_RDONLY if
+** it turns out to be write protected. The caller must keep every other user of f out for the duration
+** (the handle is replaced). *pSize receives the size afterwards: for an instant the file was unheld,
+** so it may have changed. On failure the shared hold is restored if it can be; if it cannot, the file
+** is left unusable and every later call on it returns OS_IO.
+*/
+int os_reopen_rw(OsFile *f, sqlite3_int64 *pSize);
+
+/* The size of an open file, from the file system (used to repair the cached size after a failed write). */
+int os_filesize(OsFile *f, sqlite3_int64 *pSize);
 
 int os_read(OsFile *f, void *buf, int n, sqlite3_int64 off, int *pGot);
 int os_write(OsFile *f, const void *buf, int n, sqlite3_int64 off);   /* off must not be past the end */

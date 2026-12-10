@@ -12,6 +12,7 @@ cd "$HERE" && make -f Makefile.amiga build/amiga/exit_test build/amiga/launcher 
 RUN=$WORK/exitrun; rm -rf $RUN; mkdir -p $RUN/libs; cp $MATHLIB $RUN/libs/
 cp build/amiga/exit_test build/amiga/launcher $RUN/
 for variant in release leak; do
+  xdftool $WORK/fs.hdf open part=FFS0 + format FFS0 ffs+intl > /dev/null     # a clean FFS partition each time
   extra=; [ $variant = leak ] && extra=" leak"
   copperline --config $WORK/fs.toml --noaudio --run $RUN/launcher --run-stack 262144 \
     --run-args "--log RunProg:$variant.log RunProg:exit_test FFS0: crash$extra --then RunProg:exit_test FFS0: check" \

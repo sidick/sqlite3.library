@@ -16,6 +16,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <sched.h>
+#include <signal.h>
+#include <sys/resource.h>
 #include "sqlite3.h"
 #include "../src/osif.h"
 #include "../src/amivfs.h"
@@ -227,6 +230,12 @@ static void test_readonly(void){
   rc = b ? run(b, "insert into t values(2)") : -1;
   CHECK(rc == SQLITE_READONLY, "writes are refused: %d", rc);
   sqlite3_close(b);
+  /* the same, when another connection already holds the file read-only: it must not matter */
+  { sqlite3 *c = openDb("ro.db", SQLITE_OPEN_READONLY), *d = openDb("ro.db", SQLITE_OPEN_READWRITE);
+    CHECK(c && d, "both open");
+    CHECK(d && sqlite3_db_readonly(d, "main") == 1, "a read-write open alongside a read-only one still falls back to read-only");
+    if( d ) CHECK(run(d, "insert into t values(2)") == SQLITE_READONLY, "and its writes are refused");
+    sqlite3_close(c); sqlite3_close(d); }
   chmod(P("ro.db"), 0644);
 }
 
@@ -279,6 +288,77 @@ static void test_threads(void){
   CHECK(amivfs_open_files() == 0, "no open files left: %d", amivfs_open_files());
 }
 
+/* Readers keep reading while another connection turns the shared read-only handle into a read-write one. */
+static char gUpgradeDb[400];
+static int gUpgradeStop, gUpgradeReading;            /* accessed only with __atomic_* */
+static void *upgradeReader(void *arg){
+  sqlite3 *db = (sqlite3*)arg; int bad = 0;
+  while( !__atomic_load_n(&gUpgradeStop, __ATOMIC_ACQUIRE) ){   /* keeps reading until the upgrade is done */
+    if( scalar(db, "select count(*) from t") != 50 ) bad++;
+    __atomic_store_n(&gUpgradeReading, 1, __ATOMIC_RELEASE);
+  }
+  return (void*)(long)bad;
+}
+static void test_upgrade_race(void){
+  sqlite3 *w = openDb("up.db", RW); int round, bad = 0;
+  run(w, "create table t(x); with recursive n(i) as (select 1 union all select i+1 from n where i<50) insert into t select i from n;");
+  sqlite3_close(w);
+  snprintf(gUpgradeDb, sizeof(gUpgradeDb), "%s", P("up.db"));
+  for(round = 0; round < 60; round++){
+    sqlite3 *a = 0, *b = 0; pthread_t th; void *r;
+    sqlite3_open_v2(gUpgradeDb, &a, SQLITE_OPEN_READONLY, "amiga");
+    __atomic_store_n(&gUpgradeStop, 0, __ATOMIC_RELEASE); __atomic_store_n(&gUpgradeReading, 0, __ATOMIC_RELEASE);
+    pthread_create(&th, 0, upgradeReader, a);
+    while( !__atomic_load_n(&gUpgradeReading, __ATOMIC_ACQUIRE) ) sched_yield();   /* the reader is mid-read... */
+    sqlite3_open_v2(gUpgradeDb, &b, SQLITE_OPEN_READWRITE, "amiga");     /* ...when the handle is replaced */
+    __atomic_store_n(&gUpgradeStop, 1, __ATOMIC_RELEASE);
+    if( !b ) bad++;
+    pthread_join(th, &r); bad += (int)(long)r;
+    sqlite3_close(b); sqlite3_close(a);
+  }
+  CHECK(bad == 0, "readers saw nothing wrong across 60 upgrades while reading: %d problems", bad);
+  CHECK(amivfs_open_files() == 0, "closed");
+}
+
+/* amivfs_close_all() is what a statically linked program does at exit. */
+static void test_close_all(void){
+  sqlite3 *db = openDb("exit.db", RW); int fd;
+  run(db, "create table t(x); insert into t values(1);");
+  run(db, "begin immediate"); run(db, "insert into t values(2)");       /* leave mid-transaction */
+  amivfs_close_all();
+  fd = open(P("exit.db"), O_RDWR);
+  CHECK(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0, "after close_all an outsider can take the file");
+  if( fd >= 0 ) close(fd);
+  CHECK(amivfs_open_files() == 0, "table is empty");
+  sqlite3_close(db);                                  /* a late close must not trip over the released file */
+  { sqlite3 *x = openDb("exit.db", SQLITE_OPEN_READWRITE);
+    CHECK(x && scalar(x, "select count(*) from t") == 1, "the next opener recovers: the interrupted insert is gone");
+    sqlite3_close(x); }
+}
+
+/* A write that fails after part of it was written must not leave the cached size understated. */
+static void test_failed_write(void){
+  sqlite3_vfs *v = sqlite3_vfs_find("amiga");
+  sqlite3_file *f = sqlite3_malloc(v->szOsFile); int out = 0, rc; sqlite3_int64 sz; static char buf[6000];
+  struct rlimit old, lim; struct sigaction ign, oldsig;
+  memset(buf, 7, sizeof(buf));
+  getrlimit(RLIMIT_FSIZE, &old); lim = old; lim.rlim_cur = 10000;
+  memset(&ign, 0, sizeof(ign)); ign.sa_handler = SIG_IGN; sigaction(SIGXFSZ, &ign, &oldsig);
+  rc = v->xOpen(v, P("full.dat"), f, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_MAIN_DB, &out);
+  CHECK(rc == SQLITE_OK, "open");
+  setrlimit(RLIMIT_FSIZE, &lim);
+  rc = f->pMethods->xWrite(f, buf, 6000, 0);
+  CHECK(rc == SQLITE_OK, "first write fits");
+  rc = f->pMethods->xWrite(f, buf, 6000, 6000);         /* 12000 would pass the 10000 byte limit */
+  setrlimit(RLIMIT_FSIZE, &old);
+  CHECK(rc != SQLITE_OK, "the write that cannot fit fails: %d", rc);
+  f->pMethods->xFileSize(f, &sz);
+  { struct stat st; stat(P("full.dat"), &st);
+    CHECK(sz == st.st_size, "cached size %lld matches the file %lld after the failed write", (long long)sz, (long long)st.st_size); }
+  f->pMethods->xClose(f); sqlite3_free(f);
+  sigaction(SIGXFSZ, &oldsig, 0);
+}
+
 /* Write a database that has a hot journal, for the Amiga test to recover. A real interrupted write
 ** cannot be staged on AmigaDOS (the writer holds its journal exclusively), so it is made here:
 ** a transaction large enough to spill, with the files copied while it is still open. */
@@ -308,7 +388,7 @@ int main(int argc, char **argv){
   printf("SQLite %s, VFS 'amiga', test directory %s\n", sqlite3_libversion(), dir);
 #define RUN(t) do{ int f0 = nFail; printf("  %-18s", #t); t(); printf("%s\n", nFail == f0 ? "ok" : "FAILED"); }while(0)
   RUN(test_basic); RUN(test_two_connections); RUN(test_outsider); RUN(test_identity); RUN(test_zero_fill);
-  RUN(test_hot_journal); RUN(test_dead_client); RUN(test_readonly); RUN(test_temp_files); RUN(test_threads);
+  RUN(test_hot_journal); RUN(test_dead_client); RUN(test_readonly); RUN(test_temp_files); RUN(test_upgrade_race); RUN(test_close_all); RUN(test_failed_write); RUN(test_threads);
   printf("%d checks, %d failures\n", nCheck, nFail);
   { char cmd[300]; sprintf(cmd, "rm -rf %s", dir); if( !nFail ) system(cmd); else printf("kept %s\n", dir); }
   return nFail != 0;
