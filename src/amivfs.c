@@ -95,10 +95,11 @@ static void release_entry(Entry *e){
 ** files carry on meanwhile. The entry is marked busy for the duration (begin_work, end_work). A task that
 ** finds it busy keeps hold of it and sleeps a tick at a time until it is not, then looks the name up again.
 ** (Not by blocking on a mutex the worker holds: exec hands a released semaphore to the next waiter whether it
-** runs or not, so a worker that took it back under the table mutex could stall everyone behind that waiter.)
+** runs or not, so a worker that took it back under the table mutex could stall everyone behind that waiter. An
+** upgrade does hold e->io, but only connections' I/O waits for that, never with the table mutex held.)
 ** Called with the table mutex held while e is busy; returns with it released. A worker that never finishes (its
-** task killed inside the call) leaves the name waited on for good, as it would have left the whole table when
-** the work was done under the table mutex.
+** task killed inside the call) leaves the name waited on for good, and after an upgrade the file's I/O as well,
+** as it would have left the whole table when the work was done under the table mutex.
 **
 ** Order: the table mutex, then an entry's io. Nothing waits for the table mutex while holding an io.
 */

@@ -48,7 +48,8 @@ Consequences, all deliberate:
   unlock calls, and opens of other files, go on. An open, delete or access check of the *same* name
   waits for the work to finish, then looks again (`wait_for`). So an open that comes during a close
   finds the file closed, not still held and busy, and two tasks opening one file at once share one
-  handle. The waiter sleeps a tick at a time, so it wakes a tick or so after the work is done. `amivfs_close_all()` does not wait
+  handle. The waiter sleeps a tick (1/50 s) at a time, so it wakes at most a tick after the work is
+  done, once it is scheduled. `amivfs_close_all()` does not wait
   for a busy entry: it takes it out of the table, and the worker releases the file when it is done.
   At expunge no live client is inside a call, so a task still working is a dead one, which would
   never finish; its file stays open (see "A client killed inside a library call").
@@ -197,8 +198,10 @@ fails under them; see `docs/durability.md`, which also covers the journal's dele
   as for any DOS call.
 - **A client killed inside a library call** (see "Clients that disappear"). Killed while opening,
   upgrading or closing a file, it leaves that file's entry busy: later opens, deletes and access checks
-  of the same name wait for good, and the file stays open, its entry allocated, until reboot. Other files
-  are not affected.
+  of the same name wait for good. Killed while upgrading, it also holds the file's I/O mutex, so the
+  connections already on the file wait for good at their next read or write. At the DOS level the file
+  is then left as the killed call left it: still open, closed, or held by a bare `Lock` nothing will
+  release. Other files are not affected.
 - **The table's mutex is an exec semaphore**, which hands itself to the next task waiting for it whether
   or not that task gets to run. Under contention, every task can wait behind a low-priority one until it
   is scheduled. That is true of any semaphore shared by tasks of different priority.
