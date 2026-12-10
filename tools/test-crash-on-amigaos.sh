@@ -15,7 +15,9 @@
 #            an honest file system makes them fail.
 # Settings:
 #   WORK     directory where research/phase0/fs-matrix.sh built fs.toml and fs.hdf (FFS0, PFS0, SFS0,
-#            all formatted; the machine is the one fs.toml describes); each run gets its own copy
+#            all formatted; the machine is the one fs.toml describes); each run gets its own copy.
+#            On copperhf, fs.toml's [ide] table must be its last and hold only master (as fs-matrix.sh
+#            writes it), and WORK's path must not hold a quote or backslash
 #   FS       partitions to test (default: FFS0 PFS0 SFS0)
 #   CUTS     the cut points, in disk writes after boot (default: a spread of 13, up to about 80
 #            transactions; empty for the control runs alone)
@@ -45,14 +47,17 @@
 # (test_dir_sync in test/vfs_test.c); the control run catches a journal flush that cannot be sent or
 # is refused, not one that is skipped.
 : ${WORK:?directory with fs.toml and fs.hdf from research/phase0/fs-matrix.sh}
+WORK=$(cd "$WORK" && pwd) || exit 1                     # absolute: the script changes directory below
 : ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${TARGET:=copperhf}
 TARGET=$(echo "$TARGET" | tr A-Z a-z)
 case $TARGET in
   ide)      : ${LIARS=FFS0 PFS0 SFS0};;
   copperhf) case $LIARS in *[![:space:]]*) echo "LIARS=$LIARS: not on copperhf, where any lost commit fails"; exit 1;; esac
-            # research/phase0/fs-matrix.sh writes [ide] last, with only its master line; boot() drops both
-            [ "$(tail -2 "$WORK/fs.toml" | head -1)" = "[ide]" ] && tail -1 "$WORK/fs.toml" | grep -q '^master = ' ||
-              { echo "$WORK/fs.toml: does not end with [ide] and its master line (as fs-matrix.sh writes it)"; exit 1; };;
+            # research/phase0/fs-matrix.sh writes [ide] last, holding only master; boot() drops it
+            awk '/^\[ide\][ \t\r]*$/ { f = 1; next } f && /^[ \t]*\[/ { bad = 1 }
+                 f && /^[ \t]*[^ \t\r#]/ && !/^[ \t]*master[ \t]*=/ { bad = 1 } END { exit !(f && !bad) }' "$WORK/fs.toml" ||
+              { echo "$WORK/fs.toml: its [ide] table is not the last, holding only master (as fs-matrix.sh writes it)"; exit 1; }
+            case $WORK in *[\"\\]*) echo "WORK=$WORK: no quote or backslash, for the TOML on copperhf"; exit 1;; esac;;
   *)        echo "TARGET=$TARGET: ide or copperhf"; exit 1;;
 esac
 : ${LIMIT:=3600}
@@ -69,8 +74,8 @@ count(){ case $1 in ok*) pass=$((pass+1));; fs:*) fsfail=$((fsfail+1));; *) fail
 boot(){
   R=$WORK/crash/$TARGET-$SYNC-$2-$1; rm -rf $R; mkdir -p $R/libs
   cp build/amiga/sqlite3.library $R/libs/ && cp build/amiga/crash_test build/amiga/launcher $R/ && cp $WORK/fs.hdf $R/fs.hdf || exit 1
-  if [ $TARGET = copperhf ]; then                       # fs.toml less its last two lines ([ide], checked above)
-    { sed '$d' $WORK/fs.toml | sed '$d'; printf '[copperhf]\nunit0 = "%s"\n' "$R/fs.hdf"; } > $R/fs.toml
+  if [ $TARGET = copperhf ]; then                       # fs.toml less its [ide] table (the last, checked above)
+    { sed '/^\[ide\]/,$d' $WORK/fs.toml; printf '[copperhf]\nunit0 = "%s"\n' "$R/fs.hdf"; } > $R/fs.toml
   else
     sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
   fi
@@ -198,8 +203,8 @@ for fs in $FS; do
     line=$(grep '^check:' $R/check.log 2>/dev/null)
     # Counter and rows -1: the tables are not there (the setup had not committed). "integrity none":
     # no database file, right only if nothing was committed (on a liar, the file system's). At FULL
-    # the last commit may be rolled back. On a liar any number may be missing, the database having to be consistent all the same
-    # (see LIARS); otherwise nothing may be missing.
+    # the last commit may be rolled back. On a liar any number may be missing, the database having
+    # to be consistent all the same (see LIARS); otherwise nothing may be missing.
     setupline
     verdict=$(echo "$line" | awk -v c=${committed:-0} -v full=$([ "$LEVEL" = 2 ] && echo 1 || echo 0) -v liar=$liar '{
       ic=$3; sub(";","",ic); n=$5+0; rows=$7+0; last=$9+0; c+=0;
