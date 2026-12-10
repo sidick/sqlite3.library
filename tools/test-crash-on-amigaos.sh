@@ -36,6 +36,7 @@
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
 make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/crash_test build/amiga/launcher > /dev/null || exit 1
 IDE='{"kind":"ide","unit":0}'
+case $(echo "$SYNC" | tr a-z A-Z) in FULL|EXTRA|2|3) ;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
 pass=0; fail=0; fsfail=0
 count(){ case $1 in ok*) pass=$((pass+1));; fs:*) fsfail=$((fsfail+1));; *) fail=$((fail+1));; esac; }
 
@@ -71,10 +72,11 @@ for fs in $FS; do
   if boot control $fs; then
     now=0; k=0                                     # stops on the way (the program's load) end a call early
     while [ ${now%%.*} -lt 20 ] && [ $k -lt 10 ]; do
+      # copperline-ctl prints each message as one line of JSON; the reply is the one with "result"
       now=$(ctl run_until '{"seconds":20}' | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
       now=${now:-0}; k=$((k+1))
     done
-    [ ${now%%.*} -lt 20 ] && ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null
+    [ ${now%%.*} -lt 20 ] && kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null 2>> $R/err.txt
     stop
     setupline
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
@@ -84,7 +86,7 @@ for fs in $FS; do
     elif [ "$SETUP" != 0 ]; then verdict="CONTROL FAILED: setup ${SETUP:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
     elif [ "$nfailed" -gt 0 ]; then verdict="CONTROL FAILED: $nfailed commits failed ($(grep -m1 '^failed' $R/write.log))"
     elif [ "$ncommit" -lt 5 ]; then verdict="CONTROL FAILED: only $ncommit commits by 20 seconds after power-on"
-    elif [ -n "$BADLEVEL" ]; then echo "$SYNC $fs control: $BADLEVEL; stopping"; exit 1
+    elif [ -n "$BADLEVEL" ]; then verdict="CONTROL FAILED: $BADLEVEL"
     elif [ "$LEVEL" = 2 ]; then verdict="ok (no flush of the journal's deletion to check at FULL)"
     else verdict="ok"; fi
     printf '%-5s %-5s control, no fault: %d commits, %d failed => %s\n' $SYNC $fs $ncommit $nfailed "$verdict"
@@ -126,6 +128,7 @@ for fs in $FS; do
       else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK"
+    [ -n "$BADLEVEL" ] && verdict="$BADLEVEL; $verdict"         # SYNC is checked above; this is a backstop
     if [ $cut = no ]; then
       if [ -z "$SETUP" ]; then verdict="NO CUT (the writer never set up: $(head -1 $R/write.log 2>/dev/null || echo no log)); $verdict"
       elif [ "$SETUP" != 0 ]; then verdict="NO CUT (the writer's setup failed: $(head -1 $R/write.log)); $verdict"

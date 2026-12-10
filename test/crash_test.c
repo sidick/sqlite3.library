@@ -4,7 +4,8 @@
 **
 ** The same command runs at every boot. The first time (no RunProg:crash.phase yet) it writes: one
 ** transaction after another on DB, each adding one to a counter and one row to a log, with PRAGMA
-** synchronous=SYNC (default EXTRA, as the script), and says in RunProg:write.log which ones SQLite reported committed.
+** synchronous=SYNC (default EXTRA), and says in RunProg:write.log which ones SQLite reported
+** committed.
 ** The disk is cut under it. After the reset it runs again and checks (RunProg:check.log): it waits for
 ** the volume to be validated (as a user would), then the database must open (rolling back what the cut
 ** interrupted), pass integrity_check, and have its counter equal to its rows; the script compares the
