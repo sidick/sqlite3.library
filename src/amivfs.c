@@ -94,9 +94,9 @@ static void release_entry(Entry *e){
 ** spinning up, a network handler), so they are made outside the table mutex: lock calls and opens of other
 ** files carry on meanwhile. The entry is marked busy for the duration (begin_work, end_work). A task that
 ** finds it busy keeps hold of it and sleeps a tick at a time until it is not, then looks the name up again.
-** Sleeping, not blocking on a mutex the worker holds: on AmigaOS a mutex released goes to the next waiter
-** whether it runs or not, and a worker that then needed it under the table mutex would stall everyone behind
-** a task of low priority. Called with the table mutex held while e is busy; returns with it released.
+** Called with the table mutex held while e is busy; returns with it released. A worker that never finishes (its
+** task killed inside the call) leaves the name waited on for good, as it would have left the whole table when
+** the work was done under the table mutex.
 **
 ** Order: the table mutex, then an entry's io. Nothing waits for the table mutex while holding an io.
 */
@@ -108,7 +108,7 @@ static void begin_work(Entry *e){ e->busy = 1; }
 static int end_work(Entry *e){
   sqlite3_mutex *g = table_mutex();
   int gone = e->gone;
-  if( gone ){
+  if( gone && !e->dead ){             /* put_entry has released it already */
     sqlite3_mutex_leave(g);
     release_entry(e);
     sqlite3_mutex_enter(g);
@@ -352,7 +352,7 @@ static void make_read_only(int *pIsRw, int *pFlags){
   *pFlags = (*pFlags & ~(SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)) | SQLITE_OPEN_READONLY;
 }
 
-/* A file not in the table: put it in, busy, and open it with the table mutex released (see wait_for). Called
+/* A file not in the table: put it in, busy, and open it with the table mutex released (see begin_work). Called
 ** with the table mutex held; returns with it released, and on success with e holding the caller's use. Takes
 ** over *pId. */
 static int open_entry(const char *zPath, int named, OsIdent **pId, int *pIsRw, int isCreate, int *pFlags,
@@ -588,7 +588,8 @@ void amivfs_close_all(void){
     e->gone = 1;                      /* a connection closed later just frees the entry */
     /* Waits for a read or write in progress. A file being opened, upgraded or closed is left to the task doing
     ** that, which releases it when done (end_work): waiting for it here would stall everyone, and at expunge
-    ** no live client is inside a call, so such a task is a dead one, which would never finish. */
+    ** no live client is inside a call, so such a task is a dead one, which would never finish. Its file and
+    ** entry are then never released: it may be inside the DOS call on that very handle. */
     if( !e->busy ) release_entry(e);
     if( e->id ){ os_ident_free(e->id); e->id = 0; }   /* the lock on the directory, too */
   }
