@@ -15,7 +15,7 @@ copperline --model A1200 --fast 8M --noaudio --run $RUN/launcher --run-args "--l
 rc=$?
 # the log is the client transcript, then the dead-client test
 grep -n "^write: \|^check: " $RUN/lib.log | sed 's/^[0-9]*://'
-[ $rc -eq 0 ] || { echo "copperline did not finish the run (exit $rc)"; exit 1; }
+[ $rc -eq 0 ] || { echo "copperline exit $rc: the last program (lib_dead check) returns 0 when all is well"; exit 1; }
 grep -q "^write: transaction open (rc 0)" $RUN/lib.log || { echo "dead-client test: the writer did not get its transaction open"; exit 1; }
 grep -q "^check: ok" $RUN/lib.log || { echo "dead-client test FAILED"; exit 1; }
 sed -n '1,/^done$/p' $RUN/lib.log > $RUN/client.log

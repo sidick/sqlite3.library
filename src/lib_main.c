@@ -178,7 +178,7 @@ static struct Library *LibOpen(struct Library *base __asm("a6"))
     }
   }
   ReleaseSemaphore(&gLock);
-  if( !o ) m->lib.lib_OpenCnt--;
+  if( !o ){ Forbid(); m->lib.lib_OpenCnt--; Permit(); }
   return o ? &o->lib : 0;
 }
 
@@ -192,8 +192,9 @@ static int openerAlive(struct Opener *o)
 {
   struct Node *n;
   struct Task *t = o->owner;
-  int found = SysBase->ThisTask==t, alive = 0;
+  int found, alive = 0;
   Forbid();
+  found = SysBase->ThisTask==t;
   for(n=SysBase->TaskReady.lh_Head; !found && n->ln_Succ; n=n->ln_Succ) found = (n==(struct Node *)t);
   for(n=SysBase->TaskWait.lh_Head; !found && n->ln_Succ; n=n->ln_Succ) found = (n==(struct Node *)t);
   if( found ){
@@ -261,7 +262,8 @@ static void reapDead(void)
     dead = o->next;
     amilib_run(reapThunk, &o->state);
     freeBase(&o->lib);
-    /* No expunge check: whoever called holds an opener of its own, so the count stays above zero. */
+    /* No expunge check: the count cannot reach zero here. The caller is either an opener (the hook) or
+    ** has just counted itself (Open), and an opener is only counted down by being found in the list. */
     Forbid(); m->lib.lib_OpenCnt--; Permit();
   }
 }
@@ -272,17 +274,22 @@ static BPTR LibClose(struct Library *base __asm("a6"))
 {
   struct Opener *o = (struct Opener *)base, **pp;
   struct Master *m = o->master;
-  amilib_run(reapThunk, &o->state);           /* what it left open, rolled back and closed */
+  int found = 0;
+  /* Take it out of the list first. If the reaper got there before us (its task went, and another task
+  ** was still holding the base), it has already closed the connections and freed the base: touch nothing. */
   ObtainSemaphore(&gLock);
   for(pp=&gOpeners; *pp; pp=&(*pp)->next){
-    if( *pp==o ){ *pp = o->next; break; }
+    if( *pp==o ){ *pp = o->next; found = 1; break; }
   }
   ReleaseSemaphore(&gLock);
+  if( !found ) return 0;
+  amilib_run(reapThunk, &o->state);           /* what it left open, rolled back and closed */
   dropToken(o);
   freeBase(&o->lib);
-  if( --m->lib.lib_OpenCnt==0 && (m->lib.lib_Flags & LIBF_DELEXP) ){
-    return LibExpunge(&m->lib);
-  }
+  Forbid();
+  m->lib.lib_OpenCnt--;
+  Permit();
+  if( m->lib.lib_OpenCnt==0 && (m->lib.lib_Flags & LIBF_DELEXP) ) return LibExpunge(&m->lib);
   return 0;
 }
 
