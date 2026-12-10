@@ -124,16 +124,24 @@ client's connections or finalize its statements, and none of its code is called 
 
 1. Its database and journal files are released underneath SQLite (`amivfs_abandon`): its locks are
    dropped and the library's hold on the files let go, as a close would.
-2. A write it left open is not rolled back by it. Its journal stays on disk, and the reaper at once opens
-   each such database with a connection of its own, so SQLite rolls the journal back as it would after a
-   crash. Read-only programs that come later never meet a journal they could not roll back.
-3. The connection's memory, and whatever the client's destructors would have freed, stay allocated: the
-   connection's until the library is expunged, the client's until the machine is reset, as for anything
-   else a killed Amiga program leaves. A virtual table that held its own file open leaves that open.
+2. A write it left open is not rolled back by it. Its journal stays on disk. Once every dead opener found
+   in that pass has been dealt with, the reaper opens each such database with a connection of its own
+   (`amilib_recover`), so SQLite rolls the journal back as it would after a crash, before the program that
+   triggered the reaper goes on. (If another connection is rolling the same journal back at that moment,
+   the database is tried again at the next pass.)
+3. The clean pages in the connection's cache are freed. The rest of the connection, and whatever the
+   client's destructors would have freed, stay allocated: the connection until the library is expunged,
+   the client's memory until the machine is reset, as for anything else a killed Amiga program leaves. A
+   virtual table that held its own file open leaves that open.
 
-One exception: a write under `journal_mode=MEMORY` or `OFF` has nothing on disk to roll back from, and
-pages may already have reached the file. Such a connection is rolled back in memory first, which runs the
-client's code only if one of its own virtual tables took part in the write.
+Two exceptions, where nothing on disk can undo the write:
+
+- `journal_mode=MEMORY` (or an in-memory `memdb` database): the undo record is in RAM, and pages may
+  already have reached the file. Such a connection is rolled back in memory first. That runs the client's
+  code if one of its own virtual tables took part in the write (`xRollback`), or if the write changed the
+  schema while one of its virtual tables was in use (resetting the schema calls `xDisconnect`).
+- `journal_mode=OFF`: there is no undo record. Nothing is rolled back; the file is left as SQLite leaves
+  it after a crash under `OFF`, possibly half-written.
 
 A program that calls `CloseLibrary` with connections still open is alive, its code loaded: those close
 through the ordinary path, statements finalized and `sqlite3_close_v2()` rolling back.
@@ -158,8 +166,9 @@ hook.
 
 Not covered:
 
-- A dead client's own virtual table taking part in a write under `journal_mode=MEMORY` or `OFF`: the
-  rollback in memory calls its `xRollback` (above).
+- A dead client's own virtual table, under `journal_mode=MEMORY`: the rollback in memory can call it
+  (above).
+- A dead client's write under `journal_mode=OFF` is not undone (above).
 - A program run from a Shell that exits *without* `CloseLibrary` (it forgot, or its exit handler did not run).
   A Shell runs the command in its own process, so the task and the token are still there, and the opener
   looks alive until that Shell ends. This is the ordinary AmigaOS rule that a program closes what it

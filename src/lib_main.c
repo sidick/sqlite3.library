@@ -250,6 +250,7 @@ static void dropToken(struct Opener *o)
 
 static void reapThunk(void *st){ amilib_reap((OpenerState *)st, 0); }
 static void reapDeadThunk(void *st){ amilib_reap((OpenerState *)st, 1); }
+static void recoverThunk(void *unused){ amilib_recover(); }
 static void shutdownThunk(void *unused){ amivfs_close_all(); sqlite3_shutdown(); }
 
 /* A program that is killed closes nothing and never calls CloseLibrary. Find openers whose task
@@ -274,6 +275,7 @@ static void reapDead(void)
     ** has just counted itself (Open), and an opener is only counted down by being found in the list. */
     Forbid(); m->lib.lib_OpenCnt--; Permit();
   }
+  amilib_run(recoverThunk, 0);                /* after every dead opener's locks are gone, not between */
 }
 
 static void reapHook(void){ reapDead(); }

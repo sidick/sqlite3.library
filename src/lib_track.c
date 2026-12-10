@@ -110,52 +110,51 @@ static void clearHooks(sqlite3 *db)
   sqlite3_collation_needed(db, 0, 0);
 }
 
-/* A dead client's connection. Nothing it registered is called: it is never closed, and its statements are
-** never finalized. Its database and journal files are released underneath SQLite (amivfs_abandon), which
-** drops its locks; the connection's memory stays allocated until the library is expunged. A write it left
-** open is not rolled back by it: the journal stays on disk, and a fresh connection of the library's own
-** opens each such database at once, so SQLite rolls it back there as after a crash.
-**
-** A journal kept in memory (journal_mode=MEMORY, or OFF) leaves nothing on disk to roll back from, and
-** pages may already have been written to the file. Such a connection is rolled back in memory first,
-** which calls client code only if one of its virtual tables took part in the write (docs/locking.md). */
-/* Is this database's journal kept in memory, or not kept (journal_mode MEMORY or OFF)? */
-static int journalInMemory(sqlite3 *db, const char *schema)
+/* Databases whose dead writer left a journal on disk, waiting to be rolled back (amilib_recover). */
+typedef struct Recover { struct Recover *next; char *path; } Recover;
+static Recover *gRecover;
+
+static void queueRecover(const char *path)
 {
-  sqlite3_stmt *st = 0;
-  char *sql = sqlite3_mprintf("PRAGMA \"%w\".journal_mode", schema);
-  int yes = 0;
-  if( sql && sqlite3_prepare_v2(db, sql, -1, &st, 0)==SQLITE_OK && sqlite3_step(st)==SQLITE_ROW ){
-    const char *m = (const char *)sqlite3_column_text(st, 0);
-    yes = m && (!sqlite3_stricmp(m, "memory") || !sqlite3_stricmp(m, "off"));
-  }
-  sqlite3_finalize(st);
-  sqlite3_free(sql);
-  return yes;
+  Recover *r = (Recover *)sqlite3_malloc(sizeof(*r));
+  sqlite3_mutex *m = listMutex();
+  if( !r ) return;                                  /* then the next opener recovers it */
+  if( !(r->path = sqlite3_mprintf("%s", path)) ){ sqlite3_free(r); return; }
+  sqlite3_mutex_enter(m);
+  r->next = gRecover;
+  gRecover = r;
+  sqlite3_mutex_leave(m);
 }
 
+/* A dead client's connection. Nothing it registered is called: it is never closed, and its statements are
+** never finalized. Its database and journal files are released underneath SQLite (amivfs_abandon), which
+** drops its locks; the clean pages in its cache are freed, the rest of it stays allocated until the library
+** is expunged. A write it left open is not rolled back by it: the journal stays on disk, and the database is
+** queued for amilib_recover.
+**
+** What the journal pointer shows, for each database with a write open:
+**   none open      no page has been changed yet, or journal_mode=OFF. Nothing can be undone; under OFF
+**                  the file is left as SQLite leaves it after a crash.
+**   one of ours    a journal on disk: recovered from it.
+**   another kind   a journal in memory (journal_mode=MEMORY, or a memdb database). Nothing on disk to roll
+**                  back from, and pages may already be in the file, so the connection is rolled back in
+**                  memory, which can call client code (docs/locking.md). */
 static void abandon(sqlite3 *db)
 {
-  char *recover[8];
-  int i, n = 0, inMemory = 0;
+  int i, inMemory = 0;
   const char *z;
   clearHooks(db);
   for(i=0; (z = sqlite3_db_name(db, i))!=0; i++){
-    sqlite3_file *f = 0, *j = 0;
+    sqlite3_file *j = 0;
     const char *path = sqlite3_db_filename(db, z);
     if( !path || !path[0] || sqlite3_txn_state(db, z)!=SQLITE_TXN_WRITE ) continue;
-    sqlite3_file_control(db, z, SQLITE_FCNTL_FILE_POINTER, &f);
     sqlite3_file_control(db, z, SQLITE_FCNTL_JOURNAL_POINTER, &j);
-    if( journalInMemory(db, z) ) inMemory = 1;
-    /* a journal is opened at the first page changed: if none is, nothing has been written */
-    else if( f && j && j->pMethods && j->pMethods==f->pMethods && n<(int)(sizeof(recover)/sizeof(recover[0])) ){
-      recover[n++] = sqlite3_mprintf("%s", path);   /* beyond 8, the next opener recovers it */
-    }
+    if( !j || !j->pMethods ) continue;
+    if( amivfs_owns(j) ) queueRecover(path);
+    else inMemory = 1;
   }
-  if( inMemory ){
-    sqlite3_exec(db, "ROLLBACK", 0, 0, 0);
-    while( n>0 ) sqlite3_free(recover[--n]);    /* nothing left to recover */
-  }
+  if( inMemory ) sqlite3_exec(db, "ROLLBACK", 0, 0, 0);
+  sqlite3_db_release_memory(db);                    /* clean pages only: no I/O, no callbacks */
   for(i=0; (z = sqlite3_db_name(db, i))!=0; i++){
     sqlite3_file *f = 0, *j = 0;
     sqlite3_file_control(db, z, SQLITE_FCNTL_FILE_POINTER, &f);
@@ -163,21 +162,45 @@ static void abandon(sqlite3 *db)
     amivfs_abandon(j);
     amivfs_abandon(f);
   }
-  while( n>0 ){
-    sqlite3 *r = 0;
-    char *path = recover[--n];
-    if( path && sqlite3_open_v2(path, &r, SQLITE_OPEN_READWRITE, 0)==SQLITE_OK ){
-      sqlite3_exec(r, "SELECT count(*) FROM sqlite_schema", 0, 0, 0);   /* reading finds the journal hot */
-    }
-    sqlite3_close(r);
-    sqlite3_free(path);
+}
+
+/* Roll back what dead writers left, by opening each database with a connection of the library's own: SQLite
+** finds the journal hot and rolls it back, as after a crash. No other connection can be reading it at the
+** time (a journal is only made hot under an exclusive lock), but another can find the same journal and be
+** rolling it back: then this one is busy, and the database stays queued for the next call (the reaper runs
+** at every OpenLibrary and every refused lock). Called with no library locks held, after every dead
+** opener's files have been released. */
+void amilib_recover(void)
+{
+  sqlite3_mutex *m = listMutex();
+  Recover *todo, *again = 0, *r;
+  sqlite3_mutex_enter(m);
+  todo = gRecover;
+  gRecover = 0;
+  sqlite3_mutex_leave(m);
+  while( (r = todo)!=0 ){
+    sqlite3 *db = 0;
+    int rc;
+    todo = r->next;
+    rc = sqlite3_open_v2(r->path, &db, SQLITE_OPEN_READWRITE, 0);
+    if( rc==SQLITE_OK ) rc = sqlite3_exec(db, "SELECT count(*) FROM sqlite_schema", 0, 0, 0);
+    sqlite3_close(db);
+    if( (rc & 0xff)==SQLITE_BUSY ){ r->next = again; again = r; }
+    else{ sqlite3_free(r->path); sqlite3_free(r); }  /* done, or never will be (the file has gone) */
+  }
+  if( again ){
+    sqlite3_mutex_enter(m);
+    for(r=again; r->next; r=r->next){}
+    r->next = gRecover;
+    gRecover = again;
+    sqlite3_mutex_leave(m);
   }
 }
 
 /* Called with no library locks held. For a live opener, statements the client left unfinalized are
 ** finalized first, so the connection really closes (close_v2 would leave it a zombie, still holding its
 ** locks); blob handles and backups cannot be enumerated, and one left open keeps the connection a zombie.
-** A dead opener's are abandoned. */
+** A dead opener's are abandoned (abandon()); call amilib_recover afterwards. */
 void amilib_reap(OpenerState *st, int dead)
 {
   sqlite3_mutex *m = listMutex();

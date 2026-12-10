@@ -120,6 +120,7 @@ int main(void)
   leaveWriting(base, path, "delete");
   gDestroyed = 0;
   amilib_reap(&gState, 1);
+  amilib_recover();
   CHECK(amilib_tracked(&gState)==0);
   CHECK(gDestroyed==0);
   checkRecovered(path, "a journal on disk");
@@ -128,6 +129,7 @@ int main(void)
   fresh(path);
   leaveWriting(base, path, "persist");
   amilib_reap(&gState, 1);
+  amilib_recover();
   CHECK(gDestroyed==0);
   { sqlite3 *o; char journal[80];
     snprintf(journal, sizeof(journal), "%s-journal", path);
@@ -139,8 +141,21 @@ int main(void)
   fresh(path);
   leaveWriting(base, path, "memory");
   amilib_reap(&gState, 1);
+  amilib_recover();
   CHECK(gDestroyed==0);
   checkRecovered(path, "a journal in memory");
+
+  /* dead, journal_mode=OFF: nothing can undo it, but its locks go and none of its code runs */
+  fresh(path);
+  leaveWriting(base, path, "off");
+  amilib_reap(&gState, 1);
+  amilib_recover();
+  CHECK(gDestroyed==0);
+  { sqlite3 *o;
+    CHECK(sqlite3_open(path, &o)==SQLITE_OK);
+    sqlite3_busy_timeout(o, 0);
+    CHECK(sqlite3_exec(o, "INSERT INTO t VALUES(1)", 0, 0, 0)==SQLITE_OK);
+    sqlite3_close(o); }
 
   unlink(path);
   printf(fails ? "track: FAILED %d\n" : "track: ok\n", fails);

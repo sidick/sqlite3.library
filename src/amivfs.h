@@ -30,6 +30,9 @@ void amivfs_close_all(void);
 */
 void amivfs_abandon(sqlite3_file *f);
 
+/* True if the file is one of this VFS's (a journal on disk, not one in memory). */
+int amivfs_owns(sqlite3_file *f);
+
 /* For tests: number of files currently open in the table. */
 int amivfs_open_files(void);
 
