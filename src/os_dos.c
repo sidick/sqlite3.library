@@ -239,7 +239,8 @@ int os_reopen_rw(OsFile *f, sqlite3_int64 *pSize){
   f->fh = Open((STRPTR)f->path, MODE_OLDFILE);       /* back to the shared hold */
   f->pos = 0;
   if( !f->fh ) return OS_IO;
-  if( os_filesize(f, pSize) ) return OS_IO;
+  os_filesize(f, pSize);          /* best effort: the caller re-reads the size after any failure, and the
+                                  ** reason for the failure (busy, write protected) must not be lost */
   return rc;
 }
 

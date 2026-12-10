@@ -32,8 +32,8 @@ struct Entry {
   Entry *next;
   OsIdent *id;             /* NULL for anonymous temporary files, which are never shared */
   OsFile *f;
-  sqlite3_int64 size;      /* cached: we are the only writer. Read or written only under io, and only after
-                           ** io_enter() has made sure it is not stale: every method that uses it starts there. */
+  sqlite3_int64 size;      /* cached: we are the only writer. Used under io; the I/O methods start with
+                           ** io_enter(), which first re-reads it if it is stale. */
   int refs;                /* connections using it */
   int rw;                  /* held exclusively (else shared, read-only) */
   int dead;                /* released by amivfs_close_all(); I/O on it fails, closing it just frees it */
@@ -312,11 +312,11 @@ static int amiOpen(sqlite3_vfs *pVfs, sqlite3_filename zName, sqlite3_file *pFil
       /* The file was unheld for a moment, so it may have changed. The size is taken as given only when
       ** the upgrade worked; otherwise (busy, write protected, or the hold lost) it is re-read before the
       ** next use, whatever the platform reports. */
-      if( osrc == OS_OK ){ e->size = size; e->stale = 0; }
+      if( osrc == OS_OK ){ e->size = size; e->stale = 0; e->rw = 1; }   /* rw too: xSync reads it under io */
       else mark_stale(e);
       sqlite3_mutex_leave(e->io);
       if( osrc == OS_OK ){
-        e->rw = 1;
+        /* nothing more: the handle is exclusive now */
       }else if( osrc == OS_RDONLY && zName ){
         make_read_only(&isRw, &flags);       /* as it would have been had this been the first open */
       }else{
