@@ -20,7 +20,8 @@ int main(int argc, char **argv)
   u32 r[7];
   long n = 0, bad = 0;
   if( argc < 2 || !(f = fopen(argv[1], "rb")) ){ printf("usage: softfloat_68k VECTORFILE\n"); return 10; }
-  while( fread(r, 4, 7, f)==7 ){
+  size_t got_items;
+  while( (got_items = fread(r, 4, 7, f))==7 ){
     u32 op = r[0];
     double a = dbl(get64(r + 1)), b = dbl(get64(r + 3));
     u64 want = get64(r + 5), got = 0;
@@ -46,7 +47,7 @@ int main(int argc, char **argv)
         (unsigned long)r[1], (unsigned long)r[2], (unsigned long)r[3], (unsigned long)r[4],
         (unsigned long)(got >> 32), (unsigned long)got, (unsigned long)(want >> 32), (unsigned long)want);
   }
-  if( !feof(f) || ferror(f) ) bad++;                 /* a trailing partial record, or a read error */
+  if( got_items!=0 || ferror(f) ) bad++;            /* a trailing partial record, or a read error */
   fclose(f);
   if( n==0 ){ printf("softfloat on the 68k: no vectors read\n"); return 10; }
   printf("softfloat on the 68k: %ld checks, %ld failures\n", n, bad);

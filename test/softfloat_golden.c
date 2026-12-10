@@ -46,7 +46,24 @@ int main(int argc, char **argv)
 {
   FILE *f = fopen(argc > 1 ? argv[1] : "softfloat.vec", "wb");
   long i, n = argc > 2 ? atol(argv[2]) : 300000;
-  if( !f ) return 1;
+  if( !f ){ perror("softfloat_golden: cannot create the vector file"); return 1; }
+  {  /* the exact edges of the integer conversions, and around them */
+    static const double edge[] = { 0.0, -0.0, 0.5, -0.5, 0.99999999999999989, -0.99999999999999989, 1.0, -1.0, 1.5, -1.5,
+      2147483647.0, 2147483647.5, 2147483647.9999998, 2147483648.0, -2147483647.5, -2147483648.0, -2147483648.5, -2147483649.0,
+      4294967295.0, 4294967295.5, 4294967296.0, 9007199254740992.0, 9223372036854774784.0, 9223372036854775807.0,
+      9223372036854775808.0, -9223372036854775808.0, -9223372036854777856.0, 18446744073709549568.0, 18446744073709551615.0,
+      18446744073709551616.0, 1e300, -1e300, INFINITY, -INFINITY, NAN, -NAN, 4.9e-324, -4.9e-324 };
+    unsigned k;
+    for(k=0; k<sizeof(edge)/sizeof(edge[0]); k++){
+      double a = edge[k];
+      int64_t i64 = isnan(a) ? 0 : a >= 9223372036854775808.0 ? INT64_MAX : a < -9223372036854775808.0 ? INT64_MIN : (int64_t)a;
+      uint64_t u64v = isnan(a) ? 0 : a >= 18446744073709551616.0 ? UINT64_MAX : a < 0 ? 0 : (uint64_t)a;
+      int32_t i32 = isnan(a) ? 0 : a >= 2147483648.0 ? INT32_MAX : a <= -2147483649.0 ? INT32_MIN : (int32_t)a;
+      rec(f, 9, bits(a), 0, (uint32_t)i32);
+      rec(f, 7, bits(a), 0, (uint64_t)i64);
+      rec(f, 8, bits(a), 0, u64v);
+    }
+  }
   for(i=0; i<n; i++){
     double a = pick(), b = pick();
     if( i % 4==0 ){ uint64_t ua = bits(a); b = dbl((ua & 0xFFF0000000000000ULL) ^ (rnd() & 0x800FFFFFFFFFFFFFULL)); }
@@ -68,7 +85,7 @@ int main(int argc, char **argv)
         if( isnan(a) ){ i64 = 0; u64v = 0; i32 = 0; }
         else{
           i64 = a >= 9223372036854775808.0 ? INT64_MAX : a < -9223372036854775808.0 ? INT64_MIN : (int64_t)a;
-          u64v = a >= 18446744073709551616.0 ? UINT64_MAX : a <= -1.0 ? 0 : a < 0 ? 0 : (uint64_t)a;
+          u64v = a >= 18446744073709551616.0 ? UINT64_MAX : a < 0 ? 0 : (uint64_t)a;
           i32 = a >= 2147483648.0 ? INT32_MAX : a <= -2147483649.0 ? INT32_MIN : (int32_t)a;
         }
         rec(f, 9, bits(a), 0, (uint32_t)i32);
@@ -78,6 +95,6 @@ int main(int argc, char **argv)
       { uint32_t fb = (uint32_t)rnd(); float fl; memcpy(&fl, &fb, 4); rec(f, 10, fb, 0, bits((double)fl)); }
     }
   }
-  fclose(f);
+  if( fclose(f)!=0 ){ perror("softfloat_golden: writing the vector file"); return 1; }
   return 0;
 }

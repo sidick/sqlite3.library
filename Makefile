@@ -27,10 +27,12 @@ test-softfloat-full: test/softfloat_test.c src/softfloat.c
 	$(B)/softfloat_test_full
 
 # The same arithmetic as built for the 68k (-O3, bfffo, 68060-safe code), run under volamos on vectors from the host.
+# VEC_N iterations, about 12 vectors each (28 bytes): the default is a minute under volamos; VEC_N=300000 for the full set.
+VEC_N ?= 40000
 test-softfloat-68k: test/softfloat_golden.c
 	@mkdir -p $(B)
 	$(CC) -O2 -o $(B)/softfloat_golden test/softfloat_golden.c -lm
-	$(B)/softfloat_golden $(B)/softfloat.vec 300000
+	$(B)/softfloat_golden $(B)/softfloat.vec $(VEC_N)
 	$(MAKE) -f Makefile.amiga build/amiga/softfloat_68k
 	volamos -V 'VEC:$(CURDIR)/$(B)' --cpu 68020 --stack 64K build/amiga/softfloat_68k VEC:softfloat.vec
 
