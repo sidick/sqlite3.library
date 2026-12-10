@@ -10,7 +10,7 @@ CPU       = -m68020-60 -msoft-float -noixemul
 CFLAGS    = -Os $(CPU) -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -I$(SQLITE)
 SQLCFLAGS = $(CFLAGS) -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h -w
 
-OBJS = $(B)/sqlite3.o $(B)/os_time.o $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o
+OBJS = $(B)/sqlite3.o $(B)/softfloat.o $(B)/os_time.o $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o
 
 .PHONY: all clean
 all: $(B)/sqlite3.library $(B)/sqlite3 $(B)/amiga_test $(B)/launcher $(B)/slt $(B)/exit_test
@@ -22,6 +22,10 @@ $(B)/sqlite3.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h
 $(B)/%.o: src/%.c src/*.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+# The arithmetic is the hot path of any REAL-heavy statement: -O3 costs 8 KB and saves about a third of the time.
+$(B)/softfloat.o: src/softfloat.c
+	$(CC) $(CFLAGS) -O3 -c -o $@ $<
 
 # The shell is SQLite's own shell.c, built with the same options, main renamed.
 $(B)/shell.o: $(SQLITE)/shell.c src/amiga_sqlite_config.h
@@ -65,7 +69,7 @@ clean:
 # function is the one a program run by mistake executes.
 GEN      = build/gen
 LIBOBJS  = $(B)/lib_main.o $(B)/lib_stack.o $(B)/lib_track.o $(B)/lib_overrides.o $(B)/lib_entries.o \
-           $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o $(B)/os_time.o $(B)/sqlite3.o
+           $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o $(B)/os_time.o $(B)/softfloat.o $(B)/sqlite3.o
 
 # The generated files (build/gen) are brought up to date by the host Makefile, which knows what they depend on.
 # The stamp's own time only changes when it regenerates, so nothing is rebuilt otherwise.
@@ -84,8 +88,8 @@ $(B)/sqlite3.library: $(LIBOBJS)
 	$(SIZE) $@
 
 # The boundary client (test/abi_client.c) against the library, through the generated header.
-$(B)/abi_client: test/abi_client.c $(GEN)/sqlite3.h
-	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c -lm
+$(B)/abi_client: test/abi_client.c src/softfloat.c $(GEN)/sqlite3.h
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c src/softfloat.c
 
-$(B)/lib_dead: test/lib_dead.c $(GEN)/sqlite3.h
-	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_dead.c -lm
+$(B)/lib_dead: test/lib_dead.c src/softfloat.c $(GEN)/sqlite3.h
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_dead.c src/softfloat.c

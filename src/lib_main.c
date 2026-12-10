@@ -22,10 +22,9 @@
 #include "version.h"
 #include "lib_entries.h"
 
-/* The system libraries the OS layer and libnix's soft-float stubs use. */
+/* The system libraries the OS layer uses. (Not mathieeedoubbas.library: src/softfloat.c does the arithmetic.) */
 struct ExecBase *SysBase;
 struct DosLibrary *DOSBase;
-struct Library *MathIeeeDoubBasBase;
 
 struct Master {
   struct Library lib;
@@ -130,13 +129,11 @@ static int startup(void)
 static int startupBody(void)
 {
   DOSBase = (struct DosLibrary *)OpenLibrary("dos.library", 37);
-  MathIeeeDoubBasBase = OpenLibrary("mathieeedoubbas.library", 0);
-  if( DOSBase && MathIeeeDoubBasBase && os_config()==SQLITE_OK && sqlite3_initialize()==SQLITE_OK ){
+  if( DOSBase && os_config()==SQLITE_OK && sqlite3_initialize()==SQLITE_OK ){
     amivfs_set_reaper(reapHook);
     gStarted = 1;
     return 1;
   }
-  if( MathIeeeDoubBasBase ){ CloseLibrary(MathIeeeDoubBasBase); MathIeeeDoubBasBase = 0; }
   if( DOSBase ){ CloseLibrary((struct Library *)DOSBase); DOSBase = 0; }
   return 0;               /* not latched: the next Open tries again */
 }
@@ -306,7 +303,6 @@ static BPTR LibExpunge(struct Library *base __asm("a6"))
   }
   if( gStarted ){
     amilib_run(shutdownThunk, 0);
-    CloseLibrary(MathIeeeDoubBasBase);
     CloseLibrary((struct Library *)DOSBase);
     gStarted = 0;
   }

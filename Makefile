@@ -4,8 +4,8 @@ CFLAGS  = -O2 -g -std=c99 -D_GNU_SOURCE -Wall -Wno-unused-parameter -Wno-missing
           -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h
 B       = build/host
 
-.PHONY: test-host test-lockmgr test-localtime test-tsan test-asan clean
-test-host: test-lockmgr test-localtime $(B)/vfs_test
+.PHONY: test-host test-lockmgr test-localtime test-softfloat test-tsan test-asan clean
+test-host: test-lockmgr test-localtime test-softfloat $(B)/vfs_test
 	$(B)/vfs_test
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) test-abi; else echo 'test-abi skipped: no 68k toolchain at $(TOOLCHAIN)'; fi
 
@@ -13,6 +13,12 @@ test-localtime: test/localtime_test.c src/os_time.c
 	@mkdir -p $(B)
 	$(CC) -O2 -DAMI_LOCALTIME=ami_localtime -o $(B)/localtime_test test/localtime_test.c src/os_time.c
 	$(B)/localtime_test
+
+# Our own double arithmetic against the host's, bit for bit.
+test-softfloat: test/softfloat_test.c src/softfloat.c
+	@mkdir -p $(B)
+	$(CC) -O2 -std=c99 -DSF_PREFIX=sf_ -o $(B)/softfloat_test test/softfloat_test.c src/softfloat.c -lm
+	$(B)/softfloat_test
 
 test-lockmgr: $(B)/lockmgr_test
 	$(B)/lockmgr_test
