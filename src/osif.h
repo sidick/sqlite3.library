@@ -50,9 +50,10 @@ int os_open(const char *zFull, int rw, int create, int excl, OsFile **pp, sqlite
 /*
 ** Turn a shared hold into an exclusive one. OS_BUSY if another program has it meanwhile, OS_RDONLY if
 ** it turns out to be write protected. The caller must keep every other user of f out for the duration
-** (the handle is replaced). *pSize receives the size afterwards: for an instant the file was unheld,
-** so it may have changed. On failure the shared hold is restored if it can be; if it cannot, the file
-** is left unusable and every later call on it returns OS_IO.
+** (the handle is replaced). On success *pSize receives the size: for an instant the file was unheld, so
+** it may have changed; on failure it is not set and the caller must re-read it. On failure the shared hold
+** is restored if it can be; if it cannot, calls on the file try again to get it and return OS_IO until
+** they can.
 */
 int os_reopen_rw(OsFile *f, sqlite3_int64 *pSize);
 

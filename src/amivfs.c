@@ -64,22 +64,28 @@ static Entry *find_entry(const OsIdent *id){
   return 0;
 }
 
-/* Make the cached size trustworthy before it is used. After a failed I/O call, or while the file was
-** unheld during an upgrade, it may be wrong (a write can fail after growing the file part way), so it is
-** marked stale and re-read from the file system. If the file system cannot say, the call that needed
-** the size fails, and the next call tries again. The caller holds e->io. Returns non-zero if unknown. */
-static int ensure_size(Entry *e){
-  if( e->stale ){
+/* The cached size may be wrong after a failed I/O call (a write can fail after growing the file part
+** way) or while the file was unheld during an upgrade. Such a call marks it stale; the next call to start
+** re-reads it from the file system (io_enter). If the file system cannot say, that call fails and the one
+** after tries again. */
+static void mark_stale(Entry *e){ e->stale = 1; }
+
+/* Start of every I/O method. Takes the file's I/O mutex and returns 0 with it held, or releases it and
+** returns non-zero if the file has been released by amivfs_close_all() (checked here, under the mutex, or
+** a call could pass the check and then find the file gone) or its size cannot be made trustworthy. */
+static int io_enter(Entry *e){
+  sqlite3_mutex_enter(e->io);
+  if( !e->dead ){
     sqlite3_int64 sz;
-    if( os_filesize(e->f, &sz) ) return 1;
-    e->size = sz;
-    e->stale = 0;
+    if( !e->stale ) return 0;
+    if( os_filesize(e->f, &sz) == OS_OK ){
+      e->size = sz;
+      e->stale = 0;
+      return 0;
+    }
   }
-  return 0;
-}
-static void resync_size(Entry *e){
-  e->stale = 1;
-  ensure_size(e);
+  sqlite3_mutex_leave(e->io);
+  return 1;
 }
 
 /* Write zeros over [from, to). The caller holds e->io. Keeps e->size current as it goes. */
@@ -88,7 +94,7 @@ static int fill_zeros(Entry *e, sqlite3_int64 from, sqlite3_int64 to){
     sqlite3_int64 left = to - from;
     int n = left > (sqlite3_int64)sizeof(gZeros) ? (int)sizeof(gZeros) : (int)left;
     int rc = os_write(e->f, gZeros, n, from);
-    if( rc ){ resync_size(e); return rc; }
+    if( rc ){ mark_stale(e); return rc; }
     from += n;
     e->size = from;
   }
@@ -130,21 +136,14 @@ static int amiClose(sqlite3_file *id){
   return SQLITE_OK;
 }
 
-/* Every I/O method starts the same way, under the file's I/O mutex: the file may have been released by
-** amivfs_close_all() (checked here, not before taking the mutex, or a call could pass the check and then
-** find the file gone), and the cached size must be trustworthy. */
-#define IO_ENTER(e, err) \
-  sqlite3_mutex_enter((e)->io); \
-  if( (e)->dead || ensure_size(e) ){ sqlite3_mutex_leave((e)->io); return (err); }
-
 static int amiRead(sqlite3_file *id, void *buf, int amt, sqlite3_int64 off){
   Entry *e = ((AmiFile*)id)->e;
   int got = 0, rc = OS_OK;
-  IO_ENTER(e, SQLITE_IOERR_READ)
+  if( io_enter(e) ) return SQLITE_IOERR_READ;
   if( off < e->size ){
     sqlite3_int64 avail = e->size - off;
     rc = os_read(e->f, buf, avail < amt ? (int)avail : amt, off, &got);
-    if( rc ) e->stale = 1;
+    if( rc ) mark_stale(e);
   }
   sqlite3_mutex_leave(e->io);
   if( rc ) return SQLITE_IOERR_READ;
@@ -159,13 +158,13 @@ static int amiWrite(sqlite3_file *id, const void *buf, int amt, sqlite3_int64 of
   Entry *e = ((AmiFile*)id)->e;
   int rc = OS_OK;
   if( off + amt > os_max_file() ) return SQLITE_FULL;
-  IO_ENTER(e, SQLITE_IOERR_WRITE)
+  if( io_enter(e) ) return SQLITE_IOERR_WRITE;
   /* Seeking past the end fails on AmigaOS and some file systems leave a grown file's new
   ** space uninitialised, so a gap is filled with zeros explicitly. */
   if( off > e->size ) rc = fill_zeros(e, e->size, off);
   if( rc == OS_OK ){
     rc = os_write(e->f, buf, amt, off);
-    if( rc ) resync_size(e);                     /* a short write may still have grown the file */
+    if( rc ) mark_stale(e);                     /* a short write may still have grown the file */
   }
   if( rc == OS_OK && off + amt > e->size ) e->size = off + amt;
   sqlite3_mutex_leave(e->io);
@@ -176,10 +175,10 @@ static int amiWrite(sqlite3_file *id, const void *buf, int amt, sqlite3_int64 of
 static int amiTruncate(sqlite3_file *id, sqlite3_int64 size){
   Entry *e = ((AmiFile*)id)->e;
   int rc = OS_OK;
-  IO_ENTER(e, SQLITE_IOERR_TRUNCATE)
+  if( io_enter(e) ) return SQLITE_IOERR_TRUNCATE;
   if( size < e->size ){
     rc = os_truncate(e->f, size);
-    if( rc == OS_OK ) e->size = size; else resync_size(e);
+    if( rc == OS_OK ) e->size = size; else mark_stale(e);
   }else if( size > e->size ){
     rc = fill_zeros(e, e->size, size);
   }
@@ -200,7 +199,7 @@ static int amiSync(sqlite3_file *id, int flags){
 
 static int amiFileSize(sqlite3_file *id, sqlite3_int64 *pSize){
   Entry *e = ((AmiFile*)id)->e;
-  IO_ENTER(e, SQLITE_IOERR_FSTAT)
+  if( io_enter(e) ) return SQLITE_IOERR_FSTAT;
   *pSize = e->size;
   sqlite3_mutex_leave(e->io);
   return SQLITE_OK;
@@ -306,13 +305,14 @@ static int amiOpen(sqlite3_vfs *pVfs, sqlite3_filename zName, sqlite3_file *pFil
       /* Someone has it read-only and we need to write. The handle is replaced, so everyone else using
       ** it must be out: they hold e->io for each read and write. (Order: table mutex, then e->io;
       ** nothing takes them the other way round.) */
-      sqlite3_int64 size = e->size;
+      sqlite3_int64 size = 0;
       sqlite3_mutex_enter(e->io);
       osrc = os_reopen_rw(e->f, &size);
-      /* The file was unheld for a moment, so the size is re-read whenever a handle was got back. If none
-      ** was, it is marked stale and the next use tries again. */
-      if( osrc == OS_OK || osrc == OS_RDONLY || osrc == OS_BUSY ){ e->size = size; e->stale = 0; }
-      else e->stale = 1;
+      /* The file was unheld for a moment, so it may have changed. The size is taken as given only when
+      ** the upgrade worked; otherwise (busy, write protected, or the hold lost) it is re-read before the
+      ** next use, whatever the platform reports. */
+      if( osrc == OS_OK ){ e->size = size; e->stale = 0; }
+      else mark_stale(e);
       sqlite3_mutex_leave(e->io);
       if( osrc == OS_OK ){
         e->rw = 1;

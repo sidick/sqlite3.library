@@ -214,7 +214,7 @@ int os_reopen_rw(OsFile *f, sqlite3_int64 *pSize){
   /* Our shared hold has to go before an exclusive one can be taken. For a moment the file is
   ** unheld: if another program grabs it, we report busy and take the shared hold back. If even that
   ** fails the handle stays 0 and the file is unusable (every call below checks). */
-  Close(f->fh);
+  if( f->fh ) Close(f->fh);                          /* the handle may already be gone from an earlier failure */
   f->fh = 0;
   f->pos = -1;
   lock = Lock((STRPTR)f->path, EXCLUSIVE_LOCK);
