@@ -2,9 +2,11 @@
 # Power cuts under a database being written, on real Kickstart 3.1 (Copperline's disk fault injection).
 # For each file system: first a control run, then one run per cut point. Each boots, runs
 # test/crash_test.c writing transactions to the partition, and:
-#   control  runs 20 seconds with no fault. The writer must set up, commit at least 5 transactions
-#            and fail none. This is where the library's own commit path is judged: a journal flush
-#            that cannot be sent (os_sync_dir) fails every commit under EXTRA.
+#   control  runs to 20 seconds after power-on with no fault. The writer must set up, commit at least
+#            5 transactions and fail none. This is where the library's own commit path is judged:
+#            under EXTRA, a journal directory that cannot be locked, or a flush the file system
+#            refuses where its reply is believed (docs/locking.md, Sync), fails every commit. With
+#            FULL there is no journal flush to judge, and the line says so.
 #   cut N    cuts the disk after N writes, resets, and lets the same program check the database. It
 #            passes if the database opens, passes integrity_check, its counter equals its rows, and
 #            every transaction the writer was told was committed is there, less at most the one in
@@ -53,14 +55,15 @@ for fs in $FS; do
 
   # The control run: the library's commits must work on this file system.
   if boot control $fs; then
-    ctl run_until '{"seconds":5}' > /dev/null; ctl run_until '{"seconds":20}' > /dev/null
+    ctl run_until '{"seconds":20}' > /dev/null; ctl run_until '{"seconds":20}' > /dev/null   # past the program's load stop
     stop
     setup=$(sed -n 's/^setup \([0-9-]*\).*/\1/p' $R/write.log 2>/dev/null)
-    ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null)
-    nfailed=$(grep -c '^failed' $R/write.log 2>/dev/null)
+    ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
+    nfailed=$(grep -c '^failed' $R/write.log 2>/dev/null); nfailed=${nfailed:-0}
     if [ "$setup" != 0 ]; then verdict="CONTROL FAILED: setup ${setup:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
     elif [ "$nfailed" -gt 0 ]; then verdict="CONTROL FAILED: $nfailed commits failed ($(grep -m1 '^failed' $R/write.log))"
-    elif [ "$ncommit" -lt 5 ]; then verdict="CONTROL FAILED: only $ncommit commits in 15 seconds"
+    elif [ "$ncommit" -lt 5 ]; then verdict="CONTROL FAILED: only $ncommit commits by 20 seconds after power-on"
+    elif [ $SYNC != EXTRA ]; then verdict="ok (no journal flush to check with $SYNC)"
     else verdict="ok"; fi
     printf '%-5s %-5s control, no fault: %d commits, %d failed => %s\n' $SYNC $fs $ncommit $nfailed "$verdict"
   else
@@ -100,9 +103,15 @@ for fs in $FS; do
       else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK"
-    [ $cut = yes ] || verdict="NO CUT (the writer stopped writing first); $verdict"
+    if [ $cut = no ]; then
+      if grep -q 'giving up' $R/write.log 2>/dev/null; then verdict="NO CUT (the writer gave up first); $verdict"
+      else verdict="NO CUT (fewer than $n writes in 900 seconds); $verdict"; fi
+    fi
     err=$(grep '^error:' $R/check.log 2>/dev/null); [ -n "$err" ] && verdict="$verdict; $err"
-    grep -q '^volume: validating' $R/check.log 2>/dev/null && [ $cut = yes ] && verdict="fs: volume not validated (underneath: $verdict)"
+    if grep -q '^volume: validating' $R/check.log 2>/dev/null; then
+      if [ $cut = yes ]; then verdict="fs: volume not validated (underneath: $verdict)"
+      else verdict="$verdict; volume not validated"; fi
+    fi
     printf '%-5s %-5s cut after %4d writes: last committed %4s; %s => %s\n' $SYNC $fs $n "${committed:--}" "${line#check: }" "$verdict"
     count "$verdict"
   done

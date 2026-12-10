@@ -89,10 +89,11 @@ reported committed survives a power cut at that moment; SFS and PFS3 do promise 
 Because every file system tested may lose that one commit, the cut runs cannot tell a lying flush from
 the library forgetting to flush. Two other checks cover the library: on the host, `test_dir_sync` in
 `test/vfs_test.c` checks that the VFS asks for the flush under `EXTRA`; on Kickstart, the crash script's
-control run (the same writer, no fault, 20 seconds) must commit with none failing, and a journal
-directory that cannot be locked or flushed fails every commit there. Whether a flush that was sent
-reaches the disk is the file system's answer, which is what the cut runs measure. The counts above,
-`EXTRA` against `FULL`, agree.
+control run (the same writer, no fault, 20 seconds) must commit with none failing, and under `EXTRA` a
+journal directory that cannot be locked, or a flush the file system refuses where its reply is believed
+(`docs/locking.md`, Sync), fails every commit there. Whether a flush that was accepted reaches the disk
+is the file system's answer, which is what the cut runs measure. The counts above, `EXTRA` against
+`FULL`, agree.
 
 ## To report upstream
 
