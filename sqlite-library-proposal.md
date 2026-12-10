@@ -629,11 +629,11 @@ Done so far (design in `docs/interface.md`, `docs/locking.md`, `docs/stack.md`,
 
 - **Crash tests** (`tools/test-crash-on-amigaos.sh`, `docs/durability.md`):
   power cuts at 13 points under a writer on FFS, PFS3 and SFS, on Kickstart 3.1.
-  No database was ever found inconsistent. Committed transactions are all kept on SFS with
-  `synchronous=EXTRA`, which needed the journal's deletion to be flushed (now done).
-  On PFS3 the commit in flight at the cut can be lost, because PFS3's flush
-  reports success when the disk failed under it (SFS's does the same in a
-  probe); these are to be reported upstream. FFS 40 is not crash-safe itself:
+  No database was ever found inconsistent. `synchronous=EXTRA` needed the
+  journal's deletion to be flushed (now done), which lowered the losses. On
+  PFS3 and SFS the commit in flight at the cut can still be lost (5 and 2 of
+  13), because their flush reports success when the disk failed under it;
+  these are to be reported upstream. FFS 40 is not crash-safe itself:
   most cuts leave a volume its validator cannot repair. The flush reply is now
   checked on every file system except FFS before V43, not only from dos.library 43.
   Not yet run: PhxFS, and fstest.

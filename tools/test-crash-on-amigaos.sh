@@ -9,16 +9,14 @@
 #   SYNC     PRAGMA synchronous for the writer (default EXTRA). With FULL the journal's deletion, which
 #            commits a transaction, is not flushed, so the last commit may be rolled back: allowed then.
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
-#            (default: FFS0 PFS0; see docs/durability.md): there the commit in flight at the cut may be
+#            (default: all three; see docs/durability.md): there the commit in flight at the cut may be
 #            lost after SQLite reported it, and that is counted as the file system's, not a failure
 # A run passes if the database opens, passes integrity_check, its counter equals its rows, and every
 # transaction the writer was told was committed is there; it counts as the file system's (not a
-# failure) if FFS cannot validate its volume after the cut, or a liar lost the last commit. SFS lies
-# too (docs/durability.md) but has not lost a commit here, so it stays a check on the journal's
-# deletion being flushed (synchronous=EXTRA). The machine is the one fs.toml describes (Kickstart 3.1
+# failure) if FFS cannot validate its volume after the cut, or a liar lost the last commit. The machine is the one fs.toml describes (Kickstart 3.1
 # from research/phase0/fs-matrix.sh).
 : ${WORK:?directory with fs.toml and fs.hdf from research/phase0/fs-matrix.sh}
-: ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${LIARS=FFS0 PFS0}
+: ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${LIARS=FFS0 PFS0 SFS0}
 : ${CUTS:=40 97 151 230 333 418 560 702 876 1033 1500 2222 3001}
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
 make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/crash_test build/amiga/launcher > /dev/null || exit 1
@@ -58,17 +56,21 @@ for fs in $FS; do
     committed=$(grep '^committed' $R/write.log 2>/dev/null | tail -1 | cut -d' ' -f2)
     line=$(grep '^check:' $R/check.log 2>/dev/null)
     # -1 for the counter and rows: the tables are not there (the setup had not committed)
-    verdict=$(echo "$line" | awk -v c=${committed:-0} -v sync=$SYNC '{
+    # "integrity none": no database to open, which is right only if nothing was committed. The losses
+    # allowed: one for FULL (the journal's deletion is not flushed), one for a liar's flush.
+    liar=0; case " $LIARS " in *" $fs "*) liar=1;; esac
+    verdict=$(echo "$line" | awk -v c=${committed:-0} -v sync=$SYNC -v liar=$liar '{
       ic=$3; sub(";","",ic); n=$5+0; rows=$7+0; last=$9+0; c+=0;
       if (n<0 && rows<0) { n=0; rows=0; last=0 }
+      if (ic=="none") { if (c==0) print "ok (no database, and nothing was committed)"; else print "MISSING"; exit }
       if (ic!="ok") print "CORRUPT"; else if (n!=rows) print "INCONSISTENT"
       else if (rows!=last) print "GAP";
-      else if (last<c-(sync=="FULL")) print "LOST " c-last;
+      else if (last<c-(sync=="FULL")-liar) print "LOST " c-last;
+      else if (last<c-(sync=="FULL")) print "fs: lost the commit in flight (its flush said done)";
       else if (last<c) print "ok (the last commit rolled back, as FULL allows)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK"
     grep -q '^volume: validating' $R/check.log 2>/dev/null && verdict="fs: volume not validated"
-    case " $LIARS " in *" $fs "*) [ "$verdict" = "LOST 1" ] && verdict="fs: lost the commit in flight (its flush said done)";; esac
     err=$(grep '^error:' $R/check.log 2>/dev/null); [ -n "$err" ] && verdict="$verdict; $err"
     printf '%-5s %-5s cut after %4d writes (cut: %s): last committed %4s; %s => %s\n' $SYNC $fs $n $cut "${committed:--}" "${line#check: }" "$verdict"
     case $verdict in ok*) pass=$((pass+1));; fs:*) fsfail=$((fsfail+1));; *) fail=$((fail+1));; esac

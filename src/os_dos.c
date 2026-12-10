@@ -30,7 +30,6 @@ struct OsFile {
   int rw;
   LONG pos;          /* where the handle's file pointer is, or -1 if unknown */
   char *path;        /* kept so a shared hold can be turned into an exclusive one */
-  int flushReply;    /* the file system's ACTION_FLUSH reply means something (flush_reply_kept) */
 };
 
 struct OsIdent {
@@ -132,21 +131,43 @@ void os_ident_free(OsIdent *p){
 /* ------------------------------------------------------------------ files */
 
 /* Whether a file system's ACTION_FLUSH reply can be believed. FFS before V43 (Kickstart 3.1) never
-** sets it, so it is junk, including zero; every other file system's, and FFS's from V43, is kept. */
+** sets it, so it is junk, including zero; every other file system's, and FFS's from V43, is kept. Only a
+** disk type that names a file system says which it is: DOS\0 to DOS\7 (the ROM's OFS and FFS), and no
+** disk, an unreadable or a non-DOS one (which FFS reports too) or no answer, are taken as FFS. The answer
+** belongs to the handler, so it is asked once per handler port; the last few are kept. */
+#define KEPT_SLOTS 8
+static struct { struct MsgPort *port; int kept; } gKept[KEPT_SLOTS];
+static int gKeptNext;
+
 static int flush_reply_kept(struct MsgPort *port){
   struct InfoData *id;
   ULONG type = 0;
+  int i, kept = -1;
   if( ((struct Library *)DOSBase)->lib_Version >= 43 ) return 1;
-  if( !port || !(id = AllocVec(sizeof(*id), MEMF_PUBLIC | MEMF_CLEAR)) ) return 0;
+  if( !port ) return 0;
+  Forbid();
+  for(i=0; i<KEPT_SLOTS; i++) if( gKept[i].port == port ){ kept = gKept[i].kept; break; }
+  Permit();
+  if( kept >= 0 ) return kept;
+  if( !(id = AllocVec(sizeof(*id), MEMF_PUBLIC | MEMF_CLEAR)) ) return 0;
   if( DoPkt(port, ACTION_DISK_INFO, MKBADDR(id), 0, 0, 0, 0) ) type = id->id_DiskType;
   FreeVec(id);
-  return type && (type & 0xFFFFFF00) != ID_DOS_DISK;  /* DOS\0 to DOS\7: the ROM's OFS and FFS */
+  kept = type != 0 && type != (ULONG)ID_NO_DISK_PRESENT && type != ID_UNREADABLE_DISK
+      && type != ID_NOT_REALLY_DOS && type != ID_KICKSTART_DISK && (type & 0xFFFFFF00) != ID_DOS_DISK;
+  if( type ){                                   /* no answer is not remembered: ask again next time */
+    Forbid();
+    gKept[gKeptNext].port = port; gKept[gKeptNext].kept = kept;
+    gKeptNext = (gKeptNext + 1) % KEPT_SLOTS;
+    Permit();
+  }
+  return kept;
 }
 
 /* Ask the file system on port to write out what it holds. A refusal is an I/O error, except "packet
-** not known", when the reply is kept. */
-static int flush_port(struct MsgPort *port, int kept){
+** not known", when the reply is kept (flush_reply_kept). */
+static int flush_port(struct MsgPort *port){
   LONG res;
+  int kept = flush_reply_kept(port);
   SetIoErr(0);
   res = DoPkt(port, ACTION_FLUSH, 0, 0, 0, 0, 0);
   return kept && !res && IoErr() != ERROR_ACTION_NOT_KNOWN ? OS_IO : OS_OK;
@@ -196,7 +217,6 @@ int os_open(const char *zFull, int rw, int create, int excl, OsFile **pp, sqlite
   f->fh = fh;
   f->rw = rw;
   f->pos = 0;
-  f->flushReply = flush_reply_kept(((struct FileHandle *)BADDR(fh))->fh_Type);
   *pp = f;
   *pSize = size;
   return OS_OK;
@@ -329,7 +349,7 @@ int os_sync(OsFile *f, int full){
   struct FileHandle *fh;
   if( revive(f) ) return OS_IO;
   fh = (struct FileHandle *)BADDR(f->fh);
-  if( fh && fh->fh_Type ) return flush_port(fh->fh_Type, f->flushReply);
+  if( fh && fh->fh_Type ) return flush_port(fh->fh_Type);
   return OS_OK;
 }
 
@@ -347,14 +367,21 @@ int os_delete(const char *zFull){
   return map_error(IoErr());
 }
 
-/* AmigaDOS has no per-directory sync: ACTION_FLUSH asks the file system that holds the name to write
-** out everything it has (FFS, PFS3 and SFS take it handler-wide, as os_sync's does). */
+/* AmigaDOS has no per-directory sync: ACTION_FLUSH asks the file system that holds the directory to
+** write out everything it has (FFS, PFS3 and SFS take it handler-wide, as os_sync's does). The handler is
+** the one holding a lock on the directory, so under a multi-directory assign it is the right volume's.
+** A directory that cannot be locked (its volume gone) has nothing to flush: the deletion stands. */
 int os_sync_dir(const char *zFull){
-  struct DevProc *dp = GetDeviceProc((STRPTR)zFull, 0);
-  int rc;
-  if( !dp ) return OS_IO;
-  rc = flush_port(dp->dvp_Port, flush_reply_kept(dp->dvp_Port));
-  FreeDeviceProc(dp);
+  char *dir = dupstr(zFull);
+  BPTR l;
+  int rc = OS_OK;
+  if( !dir ) return OS_IO;
+  *PathPart((STRPTR)dir) = 0;
+  if( (l = Lock((STRPTR)dir, SHARED_LOCK)) ){
+    rc = flush_port(((struct FileLock *)BADDR(l))->fl_Task);
+    UnLock(l);
+  }
+  FreeVec(dir);
   return rc;
 }
 

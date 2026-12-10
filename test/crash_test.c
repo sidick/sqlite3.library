@@ -103,7 +103,8 @@ static int checker(const char *path)
   vol = waitValidated(path);
   fprintf(log, "volume: %s\n", vol); fflush(log);
   if( (rc = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, 0))!=SQLITE_OK ){   /* not created if lost */
-    fprintf(log, "check: open failed %d %s\n", rc, sqlite3_errmsg(db)); fclose(log); return 10;
+    fprintf(log, "error: open %s (%d)\ncheck: integrity none; counter -1; rows -1; last -1\n", sqlite3_errmsg(db), rc);
+    sqlite3_close(db); fclose(log); return 0;
   }
   n = scalar(db, "SELECT n FROM c");
   rows = scalar(db, "SELECT count(*) FROM log");
