@@ -14,10 +14,10 @@
 #            at FULL (any number on a liar, below). Failed commits are not judged here: after a cut,
 #            an honest file system makes them fail.
 # Settings:
-#   WORK     directory where research/phase0/fs-matrix.sh built fs.toml and fs.hdf (FFS0, PFS0, SFS0,
-#            all formatted; the machine is the one fs.toml describes); each run gets its own copy.
-#            On copperhf, fs.toml's [ide] table must be its last and hold only master (as fs-matrix.sh
-#            writes it), and WORK's path must not hold a quote or backslash
+#   WORK     directory where research/phase0/fs-matrix.sh built fs-base.toml and fs.hdf (FFS0, PFS0,
+#            SFS0, all formatted; the machine is the one fs-base.toml describes, with the disk added
+#            for TARGET); each run gets its own copy. Its path, absolute, may hold no space, quote,
+#            backslash, '#', '&' or other character the TOML and shell lines here would need escaped
 #   FS       partitions to test (default: FFS0 PFS0 SFS0)
 #   CUTS     the cut points, in disk writes after boot (default: a spread of 13, up to about 80
 #            transactions; empty for the control runs alone)
@@ -47,17 +47,14 @@
 # (test_dir_sync in test/vfs_test.c); the control run catches a journal flush that cannot be sent or
 # is refused, not one that is skipped.
 : ${WORK:?directory with fs.toml and fs.hdf from research/phase0/fs-matrix.sh}
-WORK=$(cd "$WORK" && pwd) || exit 1                     # absolute: the script changes directory below
+WORK=$(CDPATH= cd -- "$WORK" > /dev/null && pwd -P) || exit 1   # absolute: the script changes directory
+case $WORK in *[!A-Za-z0-9/._+,:@=-]*) echo "WORK=$WORK: letters, digits and / . _ + , : @ = - only"; exit 1;; esac
+[ -f "$WORK/fs-base.toml" ] || { echo "$WORK/fs-base.toml: missing (run research/phase0/fs-matrix.sh)"; exit 1; }
 : ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${TARGET:=copperhf}
 TARGET=$(echo "$TARGET" | tr A-Z a-z)
 case $TARGET in
   ide)      : ${LIARS=FFS0 PFS0 SFS0};;
-  copperhf) case $LIARS in *[![:space:]]*) echo "LIARS=$LIARS: not on copperhf, where any lost commit fails"; exit 1;; esac
-            # research/phase0/fs-matrix.sh writes [ide] last, holding only master; boot() drops it
-            awk '/^\[ide\][ \t\r]*$/ { f = 1; next } f && /^[ \t]*\[/ { bad = 1 }
-                 f && /^[ \t]*[^ \t\r#]/ && !/^[ \t]*master[ \t]*=/ { bad = 1 } END { exit !(f && !bad) }' "$WORK/fs.toml" ||
-              { echo "$WORK/fs.toml: its [ide] table is not the last, holding only master (as fs-matrix.sh writes it)"; exit 1; }
-            case $WORK in *[\"\\]*) echo "WORK=$WORK: no quote or backslash, for the TOML on copperhf"; exit 1;; esac;;
+  copperhf) case $LIARS in *[![:space:]]*) echo "LIARS=$LIARS: not on copperhf, where any lost commit fails"; exit 1;; esac;;
   *)        echo "TARGET=$TARGET: ide or copperhf"; exit 1;;
 esac
 : ${LIMIT:=3600}
@@ -74,11 +71,11 @@ count(){ case $1 in ok*) pass=$((pass+1));; fs:*) fsfail=$((fsfail+1));; *) fail
 boot(){
   R=$WORK/crash/$TARGET-$SYNC-$2-$1; rm -rf $R; mkdir -p $R/libs
   cp build/amiga/sqlite3.library $R/libs/ && cp build/amiga/crash_test build/amiga/launcher $R/ && cp $WORK/fs.hdf $R/fs.hdf || exit 1
-  if [ $TARGET = copperhf ]; then                       # fs.toml less its [ide] table (the last, checked above)
-    { sed '/^\[ide\]/,$d' $WORK/fs.toml; printf '[copperhf]\nunit0 = "%s"\n' "$R/fs.hdf"; } > $R/fs.toml
-  else
-    sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
-  fi
+  case $TARGET in                                      # the machine, and the disk on TARGET
+    copperhf) disk="[copperhf]\nunit0";;
+    *)        disk="[ide]\nmaster";;
+  esac
+  { cat $WORK/fs-base.toml; printf "$disk = \"%s\"\n" "$R/fs.hdf"; } > $R/fs.toml
   copperline --config $R/fs.toml --noaudio --run $R/launcher --run-args "RunProg:crash_test $2:crash.db $SYNC" --run-stack 4096 \
     --control 127.0.0.1:0 --control-info $R/ccp.json 2>> $R/err.txt &
   pid=$!; DEADLINE=$(( $(date +%s) + LIMIT ))

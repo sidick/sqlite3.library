@@ -18,7 +18,9 @@ rdbtool fs.hdf create size=32Mi + init rdb_cyls=12 + add size=33% name=FFS0 dost
   + fsadd "$PFS3" dostype=0x50465303 version=3.1 + fsadd "$SFS" dostype=0x53465300 version=1.279 > /dev/null || exit 1
 xdftool fs.hdf open part=FFS0 + format FFS0 ffs+intl > /dev/null || exit 1
 xdftool ffs.adf create + format FLOPPYFFS ffs > /dev/null || exit 1
-cat > fs.toml <<EOT
+# fs-base.toml is the machine without a disk (tools/test-crash-on-amigaos.sh adds its own); fs.toml
+# adds the IDE one
+cat > fs-base.toml <<EOT
 rom = "$ROM"
 [machine]
 model = "A1200"
@@ -30,9 +32,8 @@ speed = 0
 [floppy.df1]
 path = "$WORK/ffs.adf"
 write_protected = false
-[ide]
-master = "$WORK/fs.hdf"
 EOT
+{ cat fs-base.toml; printf '[ide]\nmaster = "%s"\n' "$WORK/fs.hdf"; } > fs.toml
 probe() { n=$1; shift   # Copperline's exit status 4 means the program never returned (e.g. a requester)
   copperline --config fs.toml --noaudio --run run/fsprobe --run-args "$* RunProg:$n.log" --exit-on-return \
     --screenshot-after 300 "$WORK/end-$n.png" > /dev/null 2> "cl-$n.err"; echo "$n: exit $?"; }
