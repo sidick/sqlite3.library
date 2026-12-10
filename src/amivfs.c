@@ -32,7 +32,8 @@ struct Entry {
   Entry *next;
   OsIdent *id;             /* NULL for anonymous temporary files, which are never shared */
   OsFile *f;
-  sqlite3_int64 size;      /* cached: we are the only writer */
+  sqlite3_int64 size;      /* cached: we are the only writer. Read or written only under io, and only after
+                           ** io_enter() has made sure it is not stale: every method that uses it starts there. */
   int refs;                /* connections using it */
   int rw;                  /* held exclusively (else shared, read-only) */
   int dead;                /* released by amivfs_close_all(); I/O on it fails, closing it just frees it */
