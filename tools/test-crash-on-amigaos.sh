@@ -29,8 +29,9 @@
 # Results counted as the file system's, not failures: that loss on a liar, and an FFS volume its
 # validator cannot repair after the cut (the verdict underneath is shown with it), when the checker
 # finished (it turns off requesters, so a volume it cannot write to fails rather than blocks). A
-# machine that stops (its emulated clock no longer moves) fails the run; if the writer's machine
-# stops after the cut, it is still reset and checked, so the database's result is shown too.
+# run that does not finish fails: the guest halted (its clock no longer moves), the emulator exited,
+# or the run got stuck (10 minutes of the host's time without reaching its time). If the writer's
+# run ends that way after the cut, the machine is still reset and checked, for the database's result.
 # The cut runs cannot see a flush that was sent but lost; that SQLite asks for it is checked on the host
 # (test_dir_sync in test/vfs_test.c); the control run catches a journal flush that cannot be sent or
 # is refused, not one that is skipped.
@@ -61,17 +62,20 @@ stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
 # shot [NAME]: a screenshot (NAME.png, default end.png) of the machine, if the emulator is running
 shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/${1:-end}.png\"}" > /dev/null 2>> $R/err.txt; }
 # runto T: run the machine to T emulated seconds. Stops on the way (the program's load) end a
-# run_until early, so it is asked again, for as long as the clock moves within 10 calls. False
-# if the machine would not get there, with STOPPED saying why and where. copperline-ctl prints
+# run_until early, so it is asked again, for as long as the clock moves on within 10 calls and for
+# at most 10 minutes of the host's time. False
+# if the machine would not get there, with STOPPED saying why and where (halted, exited, or stuck). copperline-ctl prints
 # each message as one line of JSON; the reply is the one with "result".
 runto(){
-  k=0; now=; prev=
+  k=0; now=; prev=; until=$(( $(date +%s) + 600 ))
   while [ $k -lt 10 ]; do
+    [ $(date +%s) -gt $until ] && { STOPPED="the run got stuck short of $1 seconds, at ${now:-?} seconds, the clock still moving after 10 minutes"; return 1; }
     r=$(ctl run_until "{\"seconds\":$1}" | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
     [ -n "$r" ] && now=$r
     [ -n "$now" ] && awk -v a="$now" -v b=$1 'BEGIN { exit !(a + 0 >= b - 0.05) }' && return 0
     kill -0 $pid 2>/dev/null || { STOPPED="the emulator exited, at ${now:-?} seconds"; return 1; }
-    if [ -n "$now" ] && [ "$now" != "$prev" ]; then k=0; else k=$((k+1)); fi
+    if [ -n "$now" ] && awk -v a="$now" -v b="${prev:-0}" -v p="$prev" 'BEGIN { exit !(p == "" || a + 0 > b + 0) }'; then k=0
+    else k=$((k+1)); fi
     prev=$now
   done
   if [ -n "$now" ]; then STOPPED="the guest halted at $now seconds"
@@ -102,7 +106,7 @@ for fs in $FS; do
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
     nfailed=$(grep -c '^failed' $R/write.log 2>/dev/null); nfailed=${nfailed:-0}
     if [ $stopped = 1 ]; then
-      verdict="CONTROL RUN STOPPED: $STOPPED (see $(seeing))"
+      verdict="CONTROL RUN DID NOT FINISH: $STOPPED (see $(seeing))"
     elif [ "$SETUP" != 0 ]; then verdict="CONTROL FAILED: setup ${SETUP:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
     elif [ -n "$BADLEVEL" ]; then verdict="CONTROL FAILED: $BADLEVEL"
     elif [ "$nfailed" -gt 0 ]; then verdict="CONTROL FAILED: $nfailed commits failed ($(grep -m1 '^failed' $R/write.log))"
@@ -161,8 +165,8 @@ for fs in $FS; do
     [ -n "$line" ] || verdict="NO CHECK (see $(seeing))"
     if [ -n "$halted" ]; then
       case $cut in yes) when="after";; no) when="before";; *) when="(unknown whether before or after)";; esac
-      verdict="WRITER'S MACHINE STOPPED $when the cut: $halted (see $(seeing)); $verdict"
-    elif [ -n "$chalted" ]; then verdict="CHECKER'S MACHINE STOPPED: $chalted (see $(seeing)); $verdict"
+      verdict="WRITER'S RUN DID NOT FINISH $when the cut: $halted (see $(seeing)); $verdict"
+    elif [ -n "$chalted" ]; then verdict="CHECKER'S RUN DID NOT FINISH: $chalted (see $(seeing)); $verdict"
     elif [ $cut = no ]; then
       if [ -z "$SETUP" ]; then verdict="NO CUT (the writer never set up: $(head -1 $R/write.log 2>/dev/null || echo no log)); $verdict"
       elif [ "$SETUP" != 0 ]; then verdict="NO CUT (the writer's setup failed: $(head -1 $R/write.log)); $verdict"
@@ -175,7 +179,7 @@ for fs in $FS; do
       if [ $cut = yes ] && [ -n "$line" ] && [ -z "$chalted$after" ]; then verdict="fs: volume not validated (underneath: $verdict)"
       else verdict="$verdict; volume not validated"; fi
     fi
-    [ -n "$after" ] && verdict="WRITER'S MACHINE STOPPED after the cut: $after (see $(seeing)); $verdict"
+    [ -n "$after" ] && verdict="WRITER'S RUN DID NOT FINISH after the cut: $after (see $(seeing)); $verdict"
     [ -n "$BADLEVEL" ] && verdict="$BADLEVEL; $verdict"   # last, so nothing relabels it; SYNC is checked above
     printf '%-5s %-5s cut after %4d writes: last committed %4s; %s => %s\n' $SYNC $fs $n "${committed:--}" "${line#check: }" "$verdict"
     count "$verdict"
