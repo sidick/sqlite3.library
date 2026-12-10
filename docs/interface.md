@@ -1,0 +1,84 @@
+# The library interface
+
+What crosses the boundary between a client program and `sqlite3.library`, and how it is generated.
+These choices are permanent once released: a vector, once given out, never changes or moves. The
+generator, `tools/genif.py`, applies the rules, so that nobody applies them by hand.
+
+## The rules
+
+1. **Entries take and return only 32-bit values and pointers.** One calling convention then serves
+   every compiler, with or without FPU code.
+2. **A 64-bit integer or a double argument crosses as two `ULONG`s, high then low.**
+   `sqlite3_bind_int64(stmt, i, v)` calls the entry `sqlite3_bind_int64_hl(stmt, i, hi, lo)`.
+3. **A 64-bit integer or double result comes back through a `ULONG[2]` (high, low)** that the caller
+   passes as the last argument. The entry returns nothing.
+   `sqlite3_last_insert_rowid(db)` calls `sqlite3_last_insert_rowid_hl(db, r)`.
+4. **Entries that are split this way are named `NAME_hl`.** The client header defines the standard name
+   as an inline function that does the splitting, so source written for SQLite compiles unchanged.
+   SAS/C, which has no 64-bit type, calls the `_hl` entries itself.
+5. **`...` functions are exported in `va_list` form.** `sqlite3_mprintf`, `sqlite3_snprintf` and
+   `sqlite3_str_appendf` use upstream's own `sqlite3_vmprintf`, `sqlite3_vsnprintf` and
+   `sqlite3_str_vappendf`. The others are named `sqlite3_vconfig`, `sqlite3_db_vconfig`,
+   `sqlite3_vlog` and `sqlite3_vtab_vconfig`. The header supplies the `...` spellings as inlines.
+   (`va_list` is a pointer to the arguments on the stack for every 68k compiler.)
+6. **Callbacks** (the `sqlite3_exec` callback, SQL functions, collations, hooks) are called with the
+   standard C stack convention. A client built with a small-data model must make them `__saveds`.
+   No callback returns a double.
+7. **No structure crosses by value.** The generator stops if one appears.
+8. **Data exports** (`sqlite3_version`, `sqlite3_temp_directory`, `sqlite3_data_directory`) cannot be
+   vectors. The header maps `sqlite3_version` to `sqlite3_libversion()`; the directories are library
+   settings.
+
+## Registers
+
+Assigned in argument order, deterministically: pointers (and function pointers) take `a0`–`a3`, then
+anything left takes `d0`–`d7`; integers take `d0`–`d7`, then spare address registers. `a4` and `a5` are
+never used, so a client's small-data base and frame pointer are safe. More than twelve arguments stops
+the generator. (The largest call, `sqlite3_create_function_v2`, has nine.)
+
+## What is exported
+
+Every public function that this build compiles in, except those in `interface/excluded.txt`, each with
+its reason: the deprecated ones, `sqlite3_test_control`, and the registrations that outlive their
+caller (`sqlite3_auto_extension`, `sqlite3_vfs_register`), which can be added later once the dead-client
+reaper can undo them. The compiled set comes from the symbols of the 68k `sqlite3.o`, so an upstream
+function this configuration omits (sessions, R-Tree, FTS) is not a vector. The list only ever grows.
+
+`sqlite3_shutdown` does nothing and `sqlite3_vconfig` returns `SQLITE_MISUSE`: SQLite's global state
+belongs to the library, not to any one client.
+
+## Files
+
+| File | |
+|---|---|
+| `interface/entries.txt` | The frozen order of the vectors. **Append only.** One name per line. |
+| `interface/excluded.txt` | Public functions not exported, with reasons. |
+| `interface/sqlite3.sfd` | The contract, generated from the two lists and the header. Shipped. |
+| `build/gen/sqlite3.h` | The client header: upstream's, with the declarations of split and `...` functions replaced by inline wrappers. |
+| `build/gen/lib_entries.c`, `lib_table.inc` | Library side: one register-argument entry per vector, and the table. |
+| `build/gen/inline/` | `sqlite3.h` from `sfdc --mode=macros`, plus `sqlite3_fp.h` (see below). |
+| `src/lib_overrides.c` | The hand-written entries: the `va_list` forms that need to read arguments per option, and the two above. |
+
+Compiler-specific files (inlines, pragmas, stubs, `clib`, LVOs) come from the SFD with `sfdc`, so
+other compilers and OS4, MorphOS and AROS builds need only the SFD.
+
+The toolchain's `inline/macros.h` has the call macros for callback-taking functions only up to
+`LP6FP`, `LP3NRFP` and one or two function pointers. `create_function_v2` is `LP9FP4`. The generator
+writes the missing shapes (`sqlite3_fp.h`, `#ifndef`-guarded so the toolchain's win) in the same form
+as its own.
+
+## Updating for a new SQLite
+
+`make gen` stops with a list if the header has a function in neither list. `python3 tools/genif.py ... --update`
+appends new ones to `entries.txt` (in header order); excluding one is a decision recorded in
+`excluded.txt`. Nothing is ever reordered or removed: `make check-interface` fails if the committed SFD
+differs from what the lists generate.
+
+## Tests
+
+`make test-abi` builds one client program (`test/abi_client.c`, standard API only) twice: against
+upstream's header and the amalgamation, and against the generated header with every call going through
+the library entries with its arguments split into halves. The two transcripts must match. Swapping the
+halves of one argument in the generated code makes them differ (checked when it was written).
+`make test-abi-68k` compiles the client for the 68k against the sfdc inline stubs. The same client runs
+against the real library once it exists.

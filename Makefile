@@ -7,6 +7,7 @@ B       = build/host
 .PHONY: test-host test-lockmgr test-tsan test-asan clean
 test-host: test-lockmgr $(B)/vfs_test
 	$(B)/vfs_test
+	$(MAKE) test-abi
 
 test-lockmgr: $(B)/lockmgr_test
 	$(B)/lockmgr_test
@@ -77,3 +78,60 @@ $(B)/shell.o: $(SQLITE)/shell.c src/amiga_sqlite_config.h
 	$(CC) $(CFLAGS) -w -include amiga_sqlite_config.h -Dmain=sqlite_shell_main -c -o $@ $<
 $(B)/sqlite3-ours: $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o src/*.h
 	$(CC) $(CFLAGS) -o $@ $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o -lpthread
+
+# ---- the library boundary (docs/interface.md) ---------------------------------
+# One client program, built against upstream's header and against the generated
+# one; the generated one calls the library entries with 64-bit values and doubles
+# split into halves. The transcripts must be identical.
+GEN     = build/gen
+GENIF   = python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interface/entries.txt \
+          --excluded interface/excluded.txt --sfd interface/sqlite3.sfd --defined build/amiga/defined.txt
+VFSOBJS = test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c
+
+.PHONY: gen test-abi check-interface
+gen: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py
+	$(GENIF) --out $(GEN)
+
+$(B)/abi_ref: test/abi_client.c test/abi_host_init.c $(B)/sqlite3.o $(VFSOBJS) src/*.h
+	$(CC) $(CFLAGS) -o $@ test/abi_client.c test/abi_host_init.c $(VFSOBJS) $(B)/sqlite3.o -lpthread
+
+$(B)/abi_lowered: gen test/abi_client.c test/abi_host_init.c src/lib_overrides.c $(B)/sqlite3.o $(VFSOBJS) src/*.h
+	$(CC) $(CFLAGS) -I$(GEN) -DSQLITE3_HOST_ABI -c -o $(B)/lib_entries.o $(GEN)/lib_entries.c
+	$(CC) $(CFLAGS) -c -o $(B)/lib_overrides.o src/lib_overrides.c
+	$(CC) -I$(GEN) $(CFLAGS) -DSQLITE3_HOST_ABI -c -o $(B)/abi_client_lowered.o test/abi_client.c
+	$(CC) $(CFLAGS) -o $@ $(B)/abi_client_lowered.o test/abi_host_init.c $(B)/lib_entries.o $(B)/lib_overrides.o $(VFSOBJS) $(B)/sqlite3.o -lpthread
+
+test-abi: $(B)/abi_ref $(B)/abi_lowered
+	$(B)/abi_ref > $(B)/abi_ref.out
+	$(B)/abi_lowered > $(B)/abi_lowered.out
+	diff $(B)/abi_ref.out $(B)/abi_lowered.out && echo "abi: transcripts identical ($$(wc -l < $(B)/abi_ref.out) lines)"
+	@grep -q '^done' $(B)/abi_ref.out
+
+# The committed SFD is the contract: it must be what the generator makes today.
+check-interface:
+	$(GENIF) --out $(GEN)
+	git diff --exit-code interface/sqlite3.sfd
+
+# The compiler-specific files come from the SFD with the toolchain's sfdc. The
+# client header is compiled for the 68k to prove the inline stubs accept it.
+TOOLCHAIN ?= /opt/m68k-amigaos-gcc-16.2
+SFDC = $(TOOLCHAIN)/bin/sfdc --target=m68k-amigaos -q
+.PHONY: gen-sfdc test-abi-68k
+gen-sfdc: interface/sqlite3.sfd
+	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/proto $(GEN)/lvo
+	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h interface/sqlite3.sfd
+	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h interface/sqlite3.sfd
+	$(SFDC) --mode=proto  -o $(GEN)/proto/sqlite3.h interface/sqlite3.sfd
+	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i interface/sqlite3.sfd
+
+test-abi-68k: gen gen-sfdc
+	$(TOOLCHAIN)/bin/m68k-amigaos-gcc -noixemul -m68020-60 -msoft-float -Os -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc \
+	  -c -o $(B)/abi_client_68k.o test/abi_client.c
+	@echo "abi: the client compiles against the generated header with the sfdc inline stubs"
+
+# The functions this build really contains, from the 68k object: the generator exports those.
+build/amiga/defined.txt: build/amiga/sqlite3.o
+	$(TOOLCHAIN)/bin/m68k-amigaos-nm --defined-only $< | awk '$$2~/[TDBR]/{print $$3}' | sed 's/^_//' | sort > $@
+gen: build/amiga/defined.txt
+build/amiga/sqlite3.o:
+	$(MAKE) -f Makefile.amiga build/amiga/sqlite3.o

@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""genif.py - interface generator for sqlite3.library.
+
+Reads the pinned upstream sqlite3.h and produces everything that depends on
+the shape of the API, so that the library boundary rules are applied by a
+program and not by hand:
+
+  interface/entries.txt     the frozen, append-only order of library entries
+  interface/excluded.txt    public functions deliberately not exported, with why
+  interface/sqlite3.sfd     the library description (the shipped contract)
+  <out>/sqlite3.h           client header: upstream's, with the boundary rules
+                            applied (inline wrappers for 64-bit, double and
+                            variable-argument calls)
+  <out>/lib_entries.c       library side: one register-argument entry per
+                            vector, calling the real function
+  <out>/lib_table.inc       the vector table, in manifest order
+  <out>/host_calls.h        host-only mapping of the macros the SFD would make
+                            onto the entries, for the ABI test
+
+The boundary rules (docs/interface.md):
+  * Entries take and return only 32-bit values and pointers.
+  * A 64-bit integer or a double argument crosses as two ULONGs, high then low.
+  * A 64-bit integer or double result comes back through a ULONG[2] (high, low)
+    that the caller passes as the last argument. Such an entry is named
+    NAME_hl and returns nothing.
+  * "..." entries are exported in their va_list form.
+  * No structure crosses by value (the generator refuses one).
+
+Usage: genif.py --header H --entries E --excluded X --sfd S [--defined NM]
+                [--out DIR] [--update]
+"""
+import argparse
+import os
+import re
+import sys
+
+LOWER64 = {"sqlite3_int64", "sqlite_int64", "sqlite3_uint64", "sqlite_uint64"}
+BUILTIN = {"unsigned", "signed", "long", "short", "int", "char", "double", "float", "void"}
+QUALIFIERS = {"const", "struct", "unsigned", "signed", "long", "short", "volatile"}
+
+# "..." functions: the library exports a va_list form under these names. The
+# implementations are written by hand (src/lib_varargs.c): they must read the
+# arguments the way each option demands, which no generator can know.
+VARARGS = {
+    "sqlite3_mprintf":      None,                  # already has sqlite3_vmprintf
+    "sqlite3_snprintf":     None,                  # already has sqlite3_vsnprintf
+    "sqlite3_str_appendf":  None,                  # already has sqlite3_str_vappendf
+    "sqlite3_config":       "sqlite3_vconfig",
+    "sqlite3_db_config":    "sqlite3_db_vconfig",
+    "sqlite3_log":          "sqlite3_vlog",
+    "sqlite3_vtab_config":  "sqlite3_vtab_vconfig",
+}
+VARARGS_FORM = {
+    "sqlite3_mprintf":     "sqlite3_vmprintf",
+    "sqlite3_snprintf":    "sqlite3_vsnprintf",
+    "sqlite3_str_appendf": "sqlite3_str_vappendf",
+}
+
+# Library entries whose implementation is written by hand (src/lib_overrides.c)
+# in place of a plain call to the SQLite function of the same name.
+OVERRIDE = {
+    "sqlite3_shutdown": "amilib_shutdown",   # the library owns SQLite's lifetime
+    "sqlite3_vconfig":  "amilib_vconfig",    # global configuration is the library's
+}
+
+# Entries that need no more than a few hundred bytes of stack: the accessors.
+# Everything else is "deep" and may switch to the library stack (src/lib_stack.c).
+SHALLOW = re.compile(
+    r"^sqlite3_(column_|value_|result_|bind_|errcode|extended_errcode|errmsg|"
+    r"errstr|libversion|sourceid|changes|total_changes|last_insert_rowid|"
+    r"stmt_|data_count|db_handle|get_autocommit|user_data|aggregate_context|"
+    r"context_db_handle|get_auxdata|set_auxdata|free|malloc|realloc|msize|"
+    r"mutex_|strlike|stricmp|strnicmp|strglob|uri_|filename_|threadsafe|"
+    r"complete|interrupt|is_interrupted|limit|busy_timeout|sleep)"
+)
+
+
+class Param:
+    def __init__(self, ctype, name, fnptr=False):
+        self.ctype, self.name, self.fnptr = ctype, name, fnptr
+
+    def decl(self):
+        if self.fnptr:
+            return self.ctype
+        return self.ctype + ("" if self.ctype.endswith("*") else " ") + self.name
+
+
+class Func:
+    def __init__(self, name, ret, params, variadic, span):
+        self.name, self.ret, self.params = name, ret, params
+        self.variadic, self.span = variadic, span
+
+
+def strip_comments(t):
+    def blank(m):  # keep the length, so spans in the stripped text stay valid
+        return re.sub(r"[^\n]", " ", m.group(0))
+    t = re.sub(r"/\*.*?\*/", blank, t, flags=re.S)
+    return re.sub(r"//[^\n]*", blank, t)
+
+
+def split_top(a):
+    out, d, cur = [], 0, ""
+    for c in a:
+        if c in "([":
+            d += 1
+        if c in ")]":
+            d -= 1
+        if c == "," and d == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += c
+    out.append(cur.strip())
+    return out
+
+
+NAME_FOR = [  # unnamed parameters get a name from their type
+    (r"^sqlite3 \*$", "db"), (r"^sqlite3 \*\*$", "ppDb"), (r"^sqlite3_stmt \*$", "stmt"),
+    (r"^sqlite3_stmt \*\*$", "ppStmt"), (r"^sqlite3_value \*$", "value"),
+    (r"^sqlite3_value \*\*$", "argv"), (r"^sqlite3_context \*$", "ctx"),
+    (r"^sqlite3_blob \*$", "blob"), (r"^sqlite3_str \*$", "str"), (r"^sqlite3_backup \*$", "backup"),
+    (r"^sqlite3_vfs \*$", "vfs"), (r"^sqlite3_mutex \*$", "mutex"), (r"^sqlite3_file \*$", "file"),
+    (r"^sqlite3_filename$", "filename"), (r"^sqlite3_index_info \*$", "info"),
+    (r"^const sqlite3_module \*$", "module"), (r"^(const )?char \*$", "z"),
+    (r"^(const )?char \*\*$", "pz"), (r"^(const )?void \*$", "p"), (r"^int$", "n"),
+    (r"^int \*$", "pn"), (r"^unsigned int$", "flags"), (r"^va_list$", "ap"),
+]
+
+
+def synth_name(ctype, idx, used):
+    base = "a%d" % idx
+    for pat, nm in NAME_FOR:
+        if re.match(pat, ctype):
+            base = nm
+            break
+    name, k = base, 1
+    while name in used:
+        k += 1
+        name = "%s%d" % (base, k)
+    return name
+
+
+def parse_param(text, idx):
+    text = " ".join(text.split())
+    m = re.match(r"^(.*?)\(\s*\*\s*(\w*)\s*\)\s*\((.*)\)$", text)
+    if m:  # function pointer
+        name = m.group(2) or "xCallback%d" % idx
+        return Param("%s(*%s)(%s)" % (m.group(1), name, m.group(3)), name, True)
+    text = re.sub(r"\s*\*\s*", " *", text).replace("* *", "**").strip()
+    toks = [t for t in re.findall(r"\w+", text) if t not in ("const", "volatile", "struct")]
+    if set(toks) <= BUILTIN or len(toks) <= 1:  # unnamed in the header: a name is chosen after the whole list is known
+        return Param(text, None)
+    name = toks[-1]
+    ctype = re.sub(r"\b%s\b\s*$" % name, "", text).strip()
+    return Param(ctype.replace(" *", " *").rstrip(), name)
+
+
+def parse_header(path):
+    raw = open(path).read()
+    t = strip_comments(raw)
+    pat = re.compile(
+        r"SQLITE_API\s+(?:SQLITE_DEPRECATED\s+|SQLITE_EXPERIMENTAL\s+)*"
+        r"((?:[\w\*\s]*?)\b(sqlite3\w*))\s*\(([^;{}]*?)\)\s*"
+        r"(?:SQLITE_[A-Z_]+\([^)]*\)\s*)*;", re.S)
+    funcs = {}
+    for m in pat.finditer(t):
+        name = m.group(2)
+        ret = " ".join(m.group(1)[: -len(name)].split()).replace(" *", " *")
+        ret = re.sub(r"\s*\*", " *", ret).strip()
+        args = " ".join(m.group(3).split())
+        params, variadic = [], False
+        if args != "void" and args != "":
+            for i, p in enumerate(split_top(args)):
+                if p == "...":
+                    variadic = True
+                else:
+                    params.append(parse_param(p, i + 1))
+            used = {p.name for p in params if p.name}
+            for i, p in enumerate(params):
+                if p.name is None:
+                    p.name = synth_name(p.ctype, i + 1, used)
+                    used.add(p.name)
+        funcs[name] = Func(name, ret, params, variadic, (m.start(), m.end()))
+    return raw, funcs
+
+
+def base_type(ctype):
+    toks = [t for t in re.findall(r"\w+", ctype) if t not in QUALIFIERS - {"unsigned"}]
+    return " ".join(toks)
+
+
+def is_wide(ctype):
+    """True for a 64-bit integer or double passed or returned by value."""
+    if "*" in ctype:
+        return False
+    return base_type(ctype) in LOWER64 or base_type(ctype) == "double"
+
+
+def check_by_value(f):
+    for p in f.params:
+        if p.fnptr or "*" in p.ctype:
+            continue
+        bt = base_type(p.ctype)
+        if bt.startswith("sqlite3_") and bt not in LOWER64 and bt != "sqlite3_filename":
+            sys.exit("genif: %s takes %s by value; the boundary has no structures" % (f.name, bt))
+
+
+class Entry:
+    """One library vector, in the form that crosses the boundary."""
+
+    def __init__(self, f, sfd_name, params, ret, lowered, deep):
+        self.f, self.name, self.params, self.ret = f, sfd_name, params, ret
+        self.lowered, self.deep = lowered, deep
+
+
+def make_entry(f):
+    check_by_value(f)
+    if f.variadic:
+        if f.name not in VARARGS:
+            sys.exit("genif: %s is a variable-argument function with no va_list form" % f.name)
+        if VARARGS[f.name] is None:
+            return None  # exported through its existing va_list sibling
+        # The va_list form: the fixed parameters then a va_list.
+        params = list(f.params) + [Param("va_list", "ap")]
+        return Entry(f, VARARGS[f.name], params, f.ret, False, True)
+    lowered = any(is_wide(p.ctype) for p in f.params) or is_wide(f.ret)
+    params = []
+    for p in f.params:
+        if is_wide(p.ctype):
+            params += [Param("ULONG", p.name + "_hi"), Param("ULONG", p.name + "_lo")]
+        else:
+            params.append(p)
+    ret = f.ret
+    if is_wide(f.ret):
+        params.append(Param("ULONG *", "pResult"))
+        ret = "void"
+    name = f.name + "_hl" if lowered else f.name
+    return Entry(f, name, params, ret, lowered, not SHALLOW.match(f.name))
+
+
+def assign_regs(params, who):
+    regs, ai, di = [], 0, 0
+    for p in params:
+        ptr = "*" in p.ctype or p.fnptr or p.ctype == "va_list"
+        if ptr and ai < 4:
+            regs.append("a%d" % ai)
+            ai += 1
+        elif di < 8:
+            regs.append("d%d" % di)
+            di += 1
+        elif ai < 4:
+            regs.append("a%d" % ai)
+            ai += 1
+        else:
+            sys.exit("genif: %s needs more than 12 register arguments" % who)
+    return regs
+
+
+def read_list(path):
+    out = []
+    if os.path.exists(path):
+        for line in open(path):
+            line = line.split("#")[0].strip()
+            if line:
+                out.append(line.split()[0])
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--header", required=True)
+    ap.add_argument("--entries", required=True)
+    ap.add_argument("--excluded", required=True)
+    ap.add_argument("--sfd", required=True)
+    ap.add_argument("--defined")
+    ap.add_argument("--out")
+    ap.add_argument("--update", action="store_true")
+    a = ap.parse_args()
+
+    raw, funcs = parse_header(a.header)
+    manifest = read_list(a.entries)
+    excluded = set(read_list(a.excluded))
+    defined = None
+    if a.defined:
+        defined = {l.split()[-1].lstrip("_") for l in open(a.defined) if l.strip()}
+
+    # The names that are entries in manifest form: a function's own name, its
+    # _hl form, or the va_list name that stands for a "..." function.
+    entry_of = {}
+    for f in funcs.values():
+        if f.name in excluded or (defined is not None and f.name not in defined):
+            continue
+        e = make_entry(f)
+        if e:
+            entry_of[e.name] = e
+    sibling = {v: k for k, v in VARARGS_FORM.items()}
+
+    bad = False
+    for n in manifest:
+        if n not in entry_of:
+            print("genif: manifest entry %s is not in the header" % n, file=sys.stderr)
+            bad = True
+    if len(set(manifest)) != len(manifest):
+        print("genif: duplicate manifest entries", file=sys.stderr)
+        bad = True
+
+    # Functions not yet in the manifest: new upstream, or never classified.
+    new = []
+    for n, e in entry_of.items():
+        if n in manifest or e.f.name in excluded or n in excluded:
+            continue
+        if defined is not None and e.f.name not in defined:
+            continue  # not compiled into this build
+        new.append(n)
+    # Entries whose upstream va_list function must still be exported.
+    for k, v in VARARGS_FORM.items():
+        if v in funcs and v not in manifest and v not in excluded and v not in new:
+            if defined is None or v in defined:
+                new.append(v)
+    if new:
+        if a.update:
+            with open(a.entries, "a") as fh:
+                for n in sorted(new, key=lambda n: list(funcs).index(entry_of[n].f.name) if n in entry_of else 1 << 30):
+                    fh.write(n + "\n")
+            print("genif: appended %d entries to %s" % (len(new), a.entries))
+            manifest = read_list(a.entries)
+        else:
+            print("genif: %d functions are in neither entries.txt nor excluded.txt:" % len(new), file=sys.stderr)
+            for n in new:
+                print("  " + n, file=sys.stderr)
+            print("run with --update to append them (the order is permanent once released)", file=sys.stderr)
+            bad = True
+    if bad:
+        return 1
+
+    ents = []
+    for n in manifest:
+        e = entry_of.get(n)
+        if e is None:  # a plain function listed by its own name
+            e = make_entry(funcs[n]) if n in funcs else None
+        if e is None:
+            sys.exit("genif: cannot build entry %s" % n)
+        e.regs = assign_regs(e.params, n)
+        ents.append(e)
+
+    write_sfd(a.sfd, ents)
+    if a.out:
+        os.makedirs(a.out, exist_ok=True)
+        write_header(os.path.join(a.out, "sqlite3.h"), raw, funcs, ents, excluded)
+        write_lib(a.out, ents)
+        os.makedirs(os.path.join(a.out, "inline"), exist_ok=True)
+        with open(os.path.join(a.out, "inline", "sqlite3_fp.h"), "w") as fh:
+            fh.write(fp_macros(ents))
+    return 0
+
+
+def sfd_line(e):
+    args = ", ".join(p.decl() for p in e.params)
+    return "%s %s(%s) (%s)" % (e.ret, e.name, args, ",".join(e.regs))
+
+
+def write_sfd(path, ents):
+    with open(path, "w") as fh:
+        fh.write("==id $Id: sqlite3.sfd $\n==base _SQLite3Base\n==basetype struct Library *\n")
+        fh.write("==libname sqlite3.library\n==include <sqlite3.h>\n==bias 30\n")
+        fh.write("* Generated by tools/genif.py from interface/entries.txt: do not edit.\n")
+        fh.write("* 64-bit and double values cross as ULONG high, ULONG low; results through ULONG[2].\n")
+        for e in ents:
+            fh.write(sfd_line(e) + "\n")
+        fh.write("==end\n")
+
+
+def wrapper_code(e, funcs):
+    """The client-side inline for a lowered or variable-argument function."""
+    f = e.f
+    if f.variadic:
+        fixed = ", ".join(p.decl() for p in f.params)
+        names = ", ".join(p.name for p in f.params)
+        last = f.params[-1].name
+        body = ("  va_list ap; %s rc; va_start(ap, %s);\n  rc = %s(%s, ap);\n  va_end(ap);\n  return rc;"
+                % (f.ret, last, e.name, names)) if f.ret != "void" else \
+               ("  va_list ap; va_start(ap, %s);\n  %s(%s, ap);\n  va_end(ap);" % (last, e.name, names))
+        return "%s %s(%s, ...){\n%s\n}" % (f.ret, f.name, fixed, body)
+    args = ", ".join(p.decl() for p in f.params) or "void"
+    pre, call = [], []
+    for p in f.params:
+        if is_wide(p.ctype):
+            if base_type(p.ctype) == "double":
+                call += ["SQLITE3_DHI(%s)" % p.name, "SQLITE3_DLO(%s)" % p.name]
+            else:
+                call += ["(ULONG)((sqlite3_uint64)(%s) >> 32)" % p.name,
+                         "(ULONG)((sqlite3_uint64)(%s) & 0xffffffffUL)" % p.name]
+        else:
+            call.append(p.name)
+    if is_wide(f.ret):
+        call.append("r")
+        if base_type(f.ret) == "double":
+            join = "return SQLITE3_DJOIN(r[0], r[1]);"
+        else:
+            join = "return (%s)(((sqlite3_uint64)r[0] << 32) | r[1]);" % f.ret
+        return ("%s %s(%s){\n  ULONG r[2];\n  %s(%s);\n  %s\n}"
+                % (f.ret, f.name, args, e.name, ", ".join(call), join))
+    ret = "return " if f.ret != "void" else ""
+    return "%s %s(%s){\n  %s%s(%s);\n}" % (f.ret, f.name, args, ret, e.name, ", ".join(call))
+
+
+HEADER_PRE = """\
+/* Client header for sqlite3.library: upstream's sqlite3.h with the library
+** boundary rules applied. Generated by tools/genif.py: do not edit.
+**
+** The declarations upstream gives for functions whose arguments or results
+** are 64-bit integers, doubles or "...", and the three data exports, are
+** replaced by the forms below. Calls look exactly like upstream's.
+*/
+"""
+
+HEADER_POST = """
+
+/* ---- Amiga library boundary --------------------------------------------- */
+#ifndef SQLITE3_AMIGA_BOUNDARY
+#define SQLITE3_AMIGA_BOUNDARY
+
+#ifdef SQLITE3_HOST_ABI
+typedef unsigned int ULONG;      /* the ABI test runs on a 64-bit host */
+#else
+#include <exec/types.h>
+#endif
+#include <string.h>
+
+#define sqlite3_version (sqlite3_libversion())
+
+/* A double or 64-bit integer crosses as two ULONGs, high then low. */
+static __inline ULONG sqlite3__dhi(double d){ sqlite3_uint64 b; memcpy(&b, &d, 8); return (ULONG)(b >> 32); }
+static __inline ULONG sqlite3__dlo(double d){ sqlite3_uint64 b; memcpy(&b, &d, 8); return (ULONG)(b & 0xffffffffUL); }
+static __inline double sqlite3__djoin(ULONG hi, ULONG lo){
+  sqlite3_uint64 b = ((sqlite3_uint64)hi << 32) | lo; double d; memcpy(&d, &b, 8); return d; }
+#define SQLITE3_DHI(d) sqlite3__dhi(d)
+#define SQLITE3_DLO(d) sqlite3__dlo(d)
+#define SQLITE3_DJOIN(h, l) sqlite3__djoin((h), (l))
+
+/* Wrappers are inline in client code; the link library compiles them once. */
+#ifdef SQLITE3_BUILD_STUBS
+#  define SQLITE3_WRAP
+#else
+#  define SQLITE3_WRAP static __inline
+#endif
+
+#if defined(SQLITE3_HOST_ABI)
+#  include "host_calls.h"            /* the ABI test: entries called directly */
+#elif defined(SQLITE3_BUILD_STUBS)
+#  include <clib/sqlite3_protos.h>   /* sfdc --mode=clib: the entries as functions */
+#else
+struct Library;
+extern struct Library *SQLite3Base;  /* set by OpenLibrary("sqlite3.library", ...) */
+#  include <proto/exec.h>
+#  include <inline/sqlite3_fp.h>     /* call macros the toolchain lacks (generated) */
+#  include <inline/sqlite3.h>        /* sfdc --mode=macros output */
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+"""
+
+HEADER_END = """
+#ifdef __cplusplus
+}
+#endif
+#endif /* SQLITE3_AMIGA_BOUNDARY */
+"""
+
+
+def write_header(path, raw, funcs, ents, excluded):
+    # Cut the declarations of lowered and variable-argument functions, the data
+    # exports, and anything not exported, from upstream's text.
+    t = strip_comments(raw)
+    cuts = []
+    wrapped = {e.f.name: e for e in ents if e.lowered or e.f.variadic}
+    for n, f in funcs.items():
+        if n in wrapped:
+            cuts.append(f.span)
+    for m in re.finditer(r"SQLITE_API\s+SQLITE_EXTERN\s+[^;]*sqlite3_(?:version|temp_directory|data_directory)\b[^;]*;", t):
+        cuts.append((m.start(), m.end()))
+    if sum(1 for m in re.finditer(r"SQLITE_EXTERN\s+[^;]*sqlite3_(?:version|temp_directory|data_directory)\b", t)) < 3:
+        sys.exit("genif: upstream no longer declares the three data exports as expected")
+    out, pos = [], 0
+    for s, e in sorted(cuts):
+        out.append(raw[pos:s])
+        pos = e
+    out.append(raw[pos:])
+    body = "".join(out)
+    # The va_list siblings of the "..." functions keep upstream's declarations.
+    with open(path, "w") as fh:
+        fh.write(HEADER_PRE)
+        # sqlite3.h ends with its #endif; the boundary section goes inside it.
+        idx = body.rstrip().rfind("#endif")
+        fh.write(body[:idx])
+        fh.write(HEADER_POST)
+        for e in ents:
+            if e.lowered or e.f.variadic:
+                fh.write("\n")
+        for e in ents:
+            if e.lowered or e.f.variadic:
+                fh.write(wrapper_code_static(e, funcs) + "\n\n")
+        fh.write(HEADER_END)
+        fh.write(body[idx:])
+
+
+def wrapper_code_static(e, funcs):
+    code = wrapper_code(e, funcs)
+    return "SQLITE3_WRAP " + code
+
+
+def write_lib(out, ents):
+    hdr = re.compile(r"^")
+    with open(os.path.join(out, "lib_entries.c"), "w") as fh:
+        fh.write("/* Generated by tools/genif.py: do not edit. One register-argument entry per\n"
+                 "** vector; each calls the real function through the boundary rules. */\n")
+        fh.write('#include "amilib.h"\n\n')
+        for e in ents:
+            fh.write(entry_code(e) + "\n\n")
+    with open(os.path.join(out, "lib_table.inc"), "w") as fh:
+        for e in ents:
+            fh.write("  (APTR)ent_%s,\n" % e.name)
+    with open(os.path.join(out, "host_calls.h"), "w") as fh:
+        fh.write("/* Generated: host-only, maps the library calls onto the entries. */\n")
+        for e in ents:
+            names = ", ".join("a%d" % i for i in range(len(e.params)))
+            if names:
+                fh.write("#define %s(%s) ent_%s(0, %s)\n" % (e.name, names, e.name, names))
+            else:
+                fh.write("#define %s() ent_%s(0)\n" % (e.name, e.name))
+        fh.write("\n")
+        for e in ents:
+            fh.write("%s ent_%s(void *base%s);\n" % (e.ret, e.name,
+                     "".join(", " + p.decl() for p in e.params)))
+
+
+def fp_macros(ents):
+    """sfdc's output calls the library through macros named for the shape of the call:
+    LP<args>[NR]FP[<function pointers>]. The toolchain's inline/macros.h has only the
+    small shapes, and SQLite's callback-taking calls need more (create_function_v2 is
+    LP9FP4). These follow its LP6FP and LP3NRFP exactly, for each shape in use;
+    #ifndef lets the toolchain's own win where it has one."""
+    shapes = set()
+    for e in ents:
+        k = sum(1 for p in e.params if p.fnptr)
+        if k:
+            shapes.add((len(e.params), e.ret == "void", k))
+    out = ["/* Generated by tools/genif.py: do not edit. Function-pointer call macros that the\n"
+           "** toolchain's inline/macros.h lacks. */\n"
+           "#ifndef SQLITE3_FP_MACROS_H\n#define SQLITE3_FP_MACROS_H\n"
+           "#ifndef __INLINE_MACROS_H\n#include <inline/macros.h>\n#endif\n"]
+    for n, nr, k in sorted(shapes):
+        name = "LP%d%sFP%s" % (n, "NR" if nr else "", k if k > 1 else "")
+        args = "".join(", t%d, v%d, r%d" % (i, i, i) for i in range(1, n + 1))
+        fpts = ", ".join("fpt%d" % i for i in range(1, k + 1)) if k > 1 else "fpt"
+        typedefs = "".join("   typedef fpt%d; \\\n" % i for i in range(1, k + 1)) if k > 1 else "   typedef fpt; \\\n"
+        L = ["#ifndef %s\n#define %s(offs, %s%s, bt, bn, %s) \\\n({ \\\n%s" % (
+            name, name, "name" if nr else "rt, name", args, fpts, typedefs)]
+        for i in range(1, n + 1):
+            L.append("   t%d _##name##_v%d = (v%d); \\\n" % (i, i, i))
+        if nr:
+            L.append("   { \\\n      register int _d0 __asm(\"d0\"); \\\n      register int _d1 __asm(\"d1\"); \\\n")
+        else:
+            L.append("   rt _##name##_re2 = \\\n   ({ \\\n      register int _d1 __asm(\"d1\"); \\\n")
+        L.append("      register int _a0 __asm(\"a0\"); \\\n      register int _a1 __asm(\"a1\"); \\\n")
+        if not nr:
+            L.append("      register rt _##name##_re __asm(\"d0\"); \\\n")
+        for i in range(1, n + 1):
+            L.append("      register t%d _n%d __asm(#r%d) = _##name##_v%d; \\\n" % (i, i, i, i))
+        L.append("      register void *const _##name##_bn __asm(\"a6\") = (bn); \\\n")
+        ins = ", ".join('"rf"(_n%d)' % i for i in range(1, n + 1))
+        if nr:
+            L.append("      __asm volatile (\"jsr a6@(-\"#offs\":W)\" \\\n"
+                     "      : \"=r\" (_d0), \"=r\" (_d1), \"=r\" (_a0), \"=r\" (_a1) \\\n"
+                     "      : \"r\" (_##name##_bn), %s \\\n"
+                     "      : \"fp0\", \"fp1\", \"cc\", \"memory\"); \\\n   } \\\n})\n#endif\n" % ins)
+        else:
+            L.append("      __asm volatile (\"jsr a6@(-\"#offs\":W)\" \\\n"
+                     "      : \"=r\" (_##name##_re), \"=r\" (_d1), \"=r\" (_a0), \"=r\" (_a1) \\\n"
+                     "      : \"r\" (_##name##_bn), %s \\\n"
+                     "      : \"fp0\", \"fp1\", \"cc\", \"memory\"); \\\n"
+                     "      _##name##_re; \\\n   }); \\\n   _##name##_re2; \\\n})\n#endif\n" % ins)
+        out.append("".join(L))
+    out.append("#endif\n")
+    return "\n".join(out)
+
+
+def real_call(e):
+    """The expression that calls the real function with the original types."""
+    f = e.f
+    if f.variadic:
+        return None
+    args = []
+    it = iter(e.params)
+    for p in f.params:
+        if is_wide(p.ctype):
+            hi, lo = next(it), next(it)
+            if base_type(p.ctype) == "double":
+                args.append("amilib_dbl(%s, %s)" % (hi.name, lo.name))
+            else:
+                args.append("(%s)(((sqlite3_uint64)%s << 32) | %s)" % (p.ctype, hi.name, lo.name))
+        else:
+            args.append(next(it).name)
+    return "%s(%s)" % (OVERRIDE.get(f.name, f.name), ", ".join(args))
+
+
+def entry_code(e):
+    f = e.f
+    sig = ", ".join(["void *base REG(a6)"] + ["%s REG(%s)" % (p.decl(), r) for p, r in zip(e.params, e.regs)])
+    call = real_call(e)
+    if f.variadic:
+        call = "%s(%s)" % (OVERRIDE.get(e.name, "amilib_" + e.name), ", ".join(p.name for p in e.params))
+    if is_wide(f.ret):
+        if base_type(f.ret) == "double":
+            body = "  double v = %s;\n  pResult[0] = amilib_dhi(v);\n  pResult[1] = amilib_dlo(v);" % call
+        else:
+            body = ("  sqlite3_uint64 v = (sqlite3_uint64)%s;\n  pResult[0] = (ULONG)(v >> 32);\n"
+                    "  pResult[1] = (ULONG)(v & 0xffffffffUL);" % call)
+    elif e.ret == "void":
+        body = "  %s;" % call
+    else:
+        body = "  return %s;" % call
+    deep = "DEEP" if e.deep else "SHALLOW"
+    return "/* %s */\n%s ent_%s(%s)\n{\n  (void)base;\n%s\n}" % (deep, e.ret, e.name, sig, body)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
