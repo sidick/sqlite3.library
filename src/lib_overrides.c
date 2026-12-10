@@ -2,25 +2,49 @@
 ** same name. See OVERRIDE and VARARGS in tools/genif.py. */
 #include "amilib.h"
 
-/* sqlite3_db_config() takes arguments that depend on the option. */
+/* sqlite3_db_config() takes arguments that depend on the option, so each option
+** that is allowed is read by name. An option not listed here is refused: guessing
+** its arguments would read whatever follows on the stack. MAINDBNAME is refused too
+** (SQLite keeps the pointer, into a client that may exit), and LOOKASIDE is allowed
+** only with no buffer of the client's. */
 int amilib_sqlite3_db_vconfig(sqlite3 *db, int op, va_list ap)
 {
   switch( op ){
-    case SQLITE_DBCONFIG_MAINDBNAME: {
-      const char *z = va_arg(ap, const char *);
-      return sqlite3_db_config(db, op, z);
-    }
     case SQLITE_DBCONFIG_LOOKASIDE: {
       void *p = va_arg(ap, void *);
       int sz = va_arg(ap, int);
       int n = va_arg(ap, int);
+      if( p ) return SQLITE_MISUSE;
       return sqlite3_db_config(db, op, p, sz, n);
     }
-    default: {  /* the on/off options: an int and an int * for the new setting */
+    case SQLITE_DBCONFIG_ENABLE_FKEY:
+    case SQLITE_DBCONFIG_ENABLE_TRIGGER:
+    case SQLITE_DBCONFIG_ENABLE_FTS3_TOKENIZER:
+    case SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION:
+    case SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE:
+    case SQLITE_DBCONFIG_ENABLE_QPSG:
+    case SQLITE_DBCONFIG_TRIGGER_EQP:
+    case SQLITE_DBCONFIG_RESET_DATABASE:
+    case SQLITE_DBCONFIG_DEFENSIVE:
+    case SQLITE_DBCONFIG_WRITABLE_SCHEMA:
+    case SQLITE_DBCONFIG_LEGACY_ALTER_TABLE:
+    case SQLITE_DBCONFIG_DQS_DML:
+    case SQLITE_DBCONFIG_DQS_DDL:
+    case SQLITE_DBCONFIG_ENABLE_VIEW:
+    case SQLITE_DBCONFIG_LEGACY_FILE_FORMAT:
+    case SQLITE_DBCONFIG_TRUSTED_SCHEMA:
+    case SQLITE_DBCONFIG_STMT_SCANSTATUS:
+    case SQLITE_DBCONFIG_REVERSE_SCANORDER:
+    case SQLITE_DBCONFIG_ENABLE_ATTACH_CREATE:
+    case SQLITE_DBCONFIG_ENABLE_ATTACH_WRITE:
+    case SQLITE_DBCONFIG_VDBE_TRACE:
+    case SQLITE_DBCONFIG_ENABLE_COMMENTS: {   /* an int and an int * for the result */
       int v = va_arg(ap, int);
       int *pRes = va_arg(ap, int *);
       return sqlite3_db_config(db, op, v, pRes);
     }
+    default:
+      return SQLITE_MISUSE;
   }
 }
 

@@ -7,7 +7,7 @@ B       = build/host
 .PHONY: test-host test-lockmgr test-tsan test-asan clean
 test-host: test-lockmgr $(B)/vfs_test
 	$(B)/vfs_test
-	$(MAKE) test-abi
+	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) test-abi; else echo 'test-abi skipped: no 68k toolchain at $(TOOLCHAIN)'; fi
 
 test-lockmgr: $(B)/lockmgr_test
 	$(B)/lockmgr_test
@@ -83,14 +83,17 @@ $(B)/sqlite3-ours: $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c 
 # One client program, built against upstream's header and against the generated
 # one; the generated one calls the library entries with 64-bit values and doubles
 # split into halves. The transcripts must be identical.
+TOOLCHAIN ?= /opt/m68k-amigaos-gcc-16.2
 GEN     = build/gen
 GENIF   = python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interface/entries.txt \
           --excluded interface/excluded.txt --sfd interface/sqlite3.sfd --defined build/amiga/defined.txt
 VFSOBJS = test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c
 
-.PHONY: gen test-abi check-interface
-gen: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py
+.PHONY: test-abi check-interface
+gen: $(GEN)/.stamp
+$(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py build/amiga/defined.txt
 	$(GENIF) --out $(GEN)
+	@touch $@
 
 $(B)/abi_ref: test/abi_client.c test/abi_host_init.c $(B)/sqlite3.o $(VFSOBJS) src/*.h
 	$(CC) $(CFLAGS) -o $@ test/abi_client.c test/abi_host_init.c $(VFSOBJS) $(B)/sqlite3.o -lpthread
@@ -110,14 +113,13 @@ test-abi: $(B)/abi_ref $(B)/abi_lowered
 # The committed SFD is the contract: it must be what the generator makes today.
 check-interface:
 	$(GENIF) --out $(GEN)
-	git diff --exit-code interface/sqlite3.sfd
+	@test -z "$$(git status --porcelain interface/)" || { echo "interface/ differs from what is committed:"; git status --short interface/; exit 1; }
 
 # The compiler-specific files come from the SFD with the toolchain's sfdc. The
 # client header is compiled for the 68k to prove the inline stubs accept it.
-TOOLCHAIN ?= /opt/m68k-amigaos-gcc-16.2
 SFDC = $(TOOLCHAIN)/bin/sfdc --target=m68k-amigaos -q
-.PHONY: gen-sfdc test-abi-68k
-gen-sfdc: interface/sqlite3.sfd
+.PHONY: gen gen-sfdc test-abi-68k
+gen-sfdc: gen interface/sqlite3.sfd
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/proto $(GEN)/lvo
 	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h interface/sqlite3.sfd
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h interface/sqlite3.sfd
@@ -132,6 +134,6 @@ test-abi-68k: gen gen-sfdc
 # The functions this build really contains, from the 68k object: the generator exports those.
 build/amiga/defined.txt: build/amiga/sqlite3.o
 	$(TOOLCHAIN)/bin/m68k-amigaos-nm --defined-only $< | awk '$$2~/[TDBR]/{print $$3}' | sed 's/^_//' | sort > $@
-gen: build/amiga/defined.txt
-build/amiga/sqlite3.o:
-	$(MAKE) -f Makefile.amiga build/amiga/sqlite3.o
+build/amiga/sqlite3.o: FORCE
+	@$(MAKE) -s -f Makefile.amiga build/amiga/sqlite3.o
+FORCE:

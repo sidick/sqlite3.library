@@ -149,7 +149,6 @@ static void test_misc(sqlite3 *db)
   CHECK(sqlite3_hard_heap_limit64(-1) >= 0);
   show64("soft limit", sqlite3_soft_heap_limit64(-1));
   { int on = -1; CHECK(sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_FKEY, 1, &on)==SQLITE_OK); printf("fkey on=%d\n", on); }
-  CHECK(sqlite3_db_config(db, SQLITE_DBCONFIG_MAINDBNAME, "renamed")==SQLITE_OK);
   printf("changes64=%lld total=%lld\n", (long long)sqlite3_changes64(db), (long long)sqlite3_total_changes64(db));
   printf("version %s %d threadsafe %d\n", sqlite3_libversion(), sqlite3_libversion_number(), sqlite3_threadsafe());
   CHECK(strcmp(sqlite3_version, SQLITE_VERSION)==0);

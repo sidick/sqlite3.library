@@ -82,3 +82,12 @@ the library entries with its arguments split into halves. The two transcripts mu
 halves of one argument in the generated code makes them differ (checked when it was written).
 `make test-abi-68k` compiles the client for the 68k against the sfdc inline stubs. The same client runs
 against the real library once it exists.
+
+## Using a library function by name
+
+Calls are macros, so `sqlite3_free(p)` is an inline library call. A bare name, as in
+`sqlite3_bind_text(stmt, 1, z, -1, sqlite3_free)`, is a real function: link the stub library
+(`-lsqlite3`), which defines every call as a small function that loads `SQLite3Base` itself.
+SQLite then calls that stub from inside the library, and the stub calls back in; this works because
+the stub does not depend on the register state it is called with. `SQLITE_TRANSIENT` and
+`SQLITE_STATIC` need nothing.

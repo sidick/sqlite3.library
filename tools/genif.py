@@ -35,11 +35,12 @@ import re
 import sys
 
 LOWER64 = {"sqlite3_int64", "sqlite_int64", "sqlite3_uint64", "sqlite_uint64"}
+POINTER_TYPEDEFS = {"sqlite3_filename"}   # typedefs of pointers: they take address registers
 BUILTIN = {"unsigned", "signed", "long", "short", "int", "char", "double", "float", "void"}
 QUALIFIERS = {"const", "struct", "unsigned", "signed", "long", "short", "volatile"}
 
 # "..." functions: the library exports a va_list form under these names. The
-# implementations are written by hand (src/lib_varargs.c): they must read the
+# implementations are written by hand (src/lib_overrides.c): they must read the
 # arguments the way each option demands, which no generator can know.
 VARARGS = {
     "sqlite3_mprintf":      None,                  # already has sqlite3_vmprintf
@@ -63,16 +64,20 @@ OVERRIDE = {
     "sqlite3_vconfig":  "amilib_vconfig",    # global configuration is the library's
 }
 
-# Entries that need no more than a few hundred bytes of stack: the accessors.
-# Everything else is "deep" and may switch to the library stack (src/lib_stack.c).
-SHALLOW = re.compile(
-    r"^sqlite3_(column_|value_|result_|bind_|errcode|extended_errcode|errmsg|"
-    r"errstr|libversion|sourceid|changes|total_changes|last_insert_rowid|"
-    r"stmt_|data_count|db_handle|get_autocommit|user_data|aggregate_context|"
-    r"context_db_handle|get_auxdata|set_auxdata|free|malloc|realloc|msize|"
-    r"mutex_|strlike|stricmp|strnicmp|strglob|uri_|filename_|threadsafe|"
-    r"complete|interrupt|is_interrupted|limit|busy_timeout|sleep)"
-)
+# Entries that need almost no stack and cannot allocate, convert text or call back
+# into the client: the stack-switch check is skipped for these. Everything else is
+# "deep" (src/lib_stack.c, to come). Listed by name so a new upstream function is
+# deep until someone decides otherwise; the accessors that may convert or allocate
+# (column_text, value_text, bind_*, result_*, malloc) are deliberately not here.
+SHALLOW = {
+    "sqlite3_libversion", "sqlite3_libversion_number", "sqlite3_sourceid",
+    "sqlite3_threadsafe", "sqlite3_errcode", "sqlite3_extended_errcode",
+    "sqlite3_changes", "sqlite3_total_changes", "sqlite3_column_count",
+    "sqlite3_data_count", "sqlite3_column_type", "sqlite3_get_autocommit",
+    "sqlite3_db_handle", "sqlite3_user_data", "sqlite3_context_db_handle",
+    "sqlite3_value_type", "sqlite3_value_numeric_type", "sqlite3_stricmp",
+    "sqlite3_strnicmp", "sqlite3_bind_parameter_count",
+}
 
 
 class Param:
@@ -235,13 +240,14 @@ def make_entry(f):
         params.append(Param("ULONG *", "pResult"))
         ret = "void"
     name = f.name + "_hl" if lowered else f.name
-    return Entry(f, name, params, ret, lowered, not SHALLOW.match(f.name))
+    return Entry(f, name, params, ret, lowered, f.name not in SHALLOW)
 
 
 def assign_regs(params, who):
     regs, ai, di = [], 0, 0
     for p in params:
-        ptr = "*" in p.ctype or p.fnptr or p.ctype == "va_list"
+        ptr = ("*" in p.ctype or p.fnptr or p.ctype == "va_list"
+               or base_type(p.ctype) in POINTER_TYPEDEFS)
         if ptr and ai < 4:
             regs.append("a%d" % ai)
             ai += 1
@@ -286,9 +292,10 @@ def main():
 
     # The names that are entries in manifest form: a function's own name, its
     # _hl form, or the va_list name that stands for a "..." function.
+    manifest_funcs = set(manifest) | {n[:-3] for n in manifest if n.endswith("_hl")}
     entry_of = {}
     for f in funcs.values():
-        if f.name in excluded or (defined is not None and f.name not in defined):
+        if f.name in excluded and f.name not in manifest_funcs:
             continue
         e = make_entry(f)
         if e:
@@ -308,6 +315,8 @@ def main():
     new = []
     for n, e in entry_of.items():
         if n in manifest or e.f.name in excluded or n in excluded:
+            continue
+        if n in manifest_funcs:
             continue
         if defined is not None and e.f.name not in defined:
             continue  # not compiled into this build
@@ -346,7 +355,7 @@ def main():
     write_sfd(a.sfd, ents)
     if a.out:
         os.makedirs(a.out, exist_ok=True)
-        write_header(os.path.join(a.out, "sqlite3.h"), raw, funcs, ents, excluded)
+        write_header(os.path.join(a.out, "sqlite3.h"), raw, funcs, ents)
         write_lib(a.out, ents)
         os.makedirs(os.path.join(a.out, "inline"), exist_ok=True)
         with open(os.path.join(a.out, "inline", "sqlite3_fp.h"), "w") as fh:
@@ -470,14 +479,22 @@ HEADER_END = """
 """
 
 
-def write_header(path, raw, funcs, ents, excluded):
+def write_header(path, raw, funcs, ents):
     # Cut the declarations of lowered and variable-argument functions, the data
-    # exports, and anything not exported, from upstream's text.
+    # exports, and every function that is not a vector (so using one is a compile
+    # error and not a link error), from upstream's text.
     t = strip_comments(raw)
     cuts = []
     wrapped = {e.f.name: e for e in ents if e.lowered or e.f.variadic}
+    exported = {e.f.name for e in ents}
+    # "..." functions that use upstream's own va_list function get their inline too.
+    for name, sib in VARARGS_FORM.items():
+        if sib in funcs and any(e.name == sib for e in ents):
+            f = funcs[name]
+            wrapped[name] = Entry(f, sib, list(f.params) + [Param("va_list", "ap")], f.ret, False, True)
+    ents = ents + [w for w in wrapped.values() if w not in ents]
     for n, f in funcs.items():
-        if n in wrapped:
+        if n in wrapped or n not in exported:
             cuts.append(f.span)
     for m in re.finditer(r"SQLITE_API\s+SQLITE_EXTERN\s+[^;]*sqlite3_(?:version|temp_directory|data_directory)\b[^;]*;", t):
         cuts.append((m.start(), m.end()))
@@ -489,16 +506,12 @@ def write_header(path, raw, funcs, ents, excluded):
         pos = e
     out.append(raw[pos:])
     body = "".join(out)
-    # The va_list siblings of the "..." functions keep upstream's declarations.
     with open(path, "w") as fh:
         fh.write(HEADER_PRE)
         # sqlite3.h ends with its #endif; the boundary section goes inside it.
         idx = body.rstrip().rfind("#endif")
         fh.write(body[:idx])
         fh.write(HEADER_POST)
-        for e in ents:
-            if e.lowered or e.f.variadic:
-                fh.write("\n")
         for e in ents:
             if e.lowered or e.f.variadic:
                 fh.write(wrapper_code_static(e, funcs) + "\n\n")
@@ -512,7 +525,6 @@ def wrapper_code_static(e, funcs):
 
 
 def write_lib(out, ents):
-    hdr = re.compile(r"^")
     with open(os.path.join(out, "lib_entries.c"), "w") as fh:
         fh.write("/* Generated by tools/genif.py: do not edit. One register-argument entry per\n"
                  "** vector; each calls the real function through the boundary rules. */\n")
