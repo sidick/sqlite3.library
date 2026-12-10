@@ -86,13 +86,13 @@ For a program that must lose as little as possible: use `PRAGMA synchronous=EXTR
 database on SFS or PFS3, not FFS. On Kickstart 3.1 none of the three can promise that a transaction
 reported committed survives a power cut at that moment; SFS and PFS3 do promise a consistent database.
 
-Because every file system tested may lose that one commit, the crash test cannot tell a lying flush from
-the library forgetting to flush. That the VFS asks for the flush under `EXTRA` is checked on the host
-(`test_dir_sync` in `test/vfs_test.c`, against the host's own sync). On AmigaOS, a journal directory
-that cannot be locked fails the commit, and the crash script fails a run whose setup did not commit or
-that committed nothing before a late cut, so the runs show the flush is sent; whether it reaches the
-disk is the file system's answer, which is what the runs measure. The counts above, `EXTRA` against
-`FULL`, agree.
+Because every file system tested may lose that one commit, the cut runs cannot tell a lying flush from
+the library forgetting to flush. Two other checks cover the library: on the host, `test_dir_sync` in
+`test/vfs_test.c` checks that the VFS asks for the flush under `EXTRA`; on Kickstart, the crash script's
+control run (the same writer, no fault, 20 seconds) must commit with none failing, and a journal
+directory that cannot be locked or flushed fails every commit there. Whether a flush that was sent
+reaches the disk is the file system's answer, which is what the cut runs measure. The counts above,
+`EXTRA` against `FULL`, agree.
 
 ## To report upstream
 
