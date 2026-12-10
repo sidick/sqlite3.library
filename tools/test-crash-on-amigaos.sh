@@ -5,13 +5,13 @@
 #   control  runs to 20 seconds after power-on with no fault. The writer must set up, commit at least
 #            5 transactions and fail none. This is where the library's own commit path is judged:
 #            under EXTRA, a journal directory that cannot be locked, or a flush the file system
-#            refuses where its reply is believed (docs/locking.md, Sync), fails every commit. With
-#            FULL there is no flush of the journal's deletion to judge (the files' own flushes still
-#            are), and the line says so.
+#            refuses where its reply is believed (docs/locking.md, Sync), fails every commit. Below
+#            EXTRA there is no flush of the journal's deletion to judge (at FULL and NORMAL the
+#            files' own flushes still are), and the line says so.
 #   cut N    cuts the disk after N writes, resets, and lets the same program check the database. It
 #            passes if the database opens, passes integrity_check, its counter equals its rows, and
 #            every transaction the writer was told was committed is there, less at most the one in
-#            flight at the cut when SYNC is FULL or the file system is a liar. Failed commits are
+#            flight at the cut when the writer was below EXTRA or the file system is a liar. Failed commits are
 #            not judged here: after a cut, an honest file system makes them fail.
 # Settings:
 #   WORK     directory where research/phase0/fs-matrix.sh built fs.toml and fs.hdf (FFS0, PFS0, SFS0,
@@ -19,8 +19,9 @@
 #   FS       partitions to test (default: FFS0 PFS0 SFS0)
 #   CUTS     the cut points, in disk writes after boot (default: a spread of 13, up to about 80
 #            transactions; empty for the control runs alone)
-#   SYNC     PRAGMA synchronous for the writer (default EXTRA). With FULL the journal's deletion, which
-#            commits a transaction, is not flushed, so the last commit may be rolled back.
+#   SYNC     PRAGMA synchronous for the writer (default EXTRA). Below EXTRA the journal's deletion,
+#            which commits a transaction, is not flushed, so the last commit may be rolled back. The
+#            verdicts go by the level the writer reports, however SYNC is spelt.
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
 #            (default: all three; docs/durability.md): a lost commit in flight is the file system's.
 # Results counted as the file system's, not failures: that loss on a liar, and an FFS volume its
@@ -51,8 +52,9 @@ boot(){
 }
 ctl(){ copperline-ctl --info $R/ccp.json "$@"; }
 stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
-# the synchronous level the writer had (2 FULL, 3 EXTRA), however SYNC was spelt
-level(){ sed -n 's/^setup [0-9-]* synchronous \([0-9]*\).*/\1/p' $R/write.log 2>/dev/null; }
+# the writer's setup line: SETUP its result code, LEVEL the synchronous level it had (0 OFF, 1 NORMAL,
+# 2 FULL, 3 EXTRA), however SYNC was spelt; both empty if it never got that far
+setupline(){ set -- $(grep -m1 '^setup' $R/write.log 2>/dev/null); SETUP=$2; LEVEL=$4; }
 
 for fs in $FS; do
   liar=0; case " $LIARS " in *" $fs "*) liar=1;; esac
@@ -61,16 +63,19 @@ for fs in $FS; do
   if boot control $fs; then
     now=0; k=0                                     # stops on the way (the program's load) end a call early
     while [ ${now%%.*} -lt 20 ] && [ $k -lt 10 ]; do
-      now=$(ctl run_until '{"seconds":20}' | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p'); now=${now:-0}; k=$((k+1))
+      now=$(ctl run_until '{"seconds":20}' | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
+      now=${now:-0}; k=$((k+1))
     done
     stop
-    setup=$(sed -n 's/^setup \([0-9-]*\).*/\1/p' $R/write.log 2>/dev/null)
+    setupline
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
     nfailed=$(grep -c '^failed' $R/write.log 2>/dev/null); nfailed=${nfailed:-0}
-    if [ "$setup" != 0 ]; then verdict="CONTROL FAILED: setup ${setup:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
+    if [ ${now%%.*} -lt 20 ]; then verdict="CONTROL RUN STOPPED at ${now} seconds (the machine, not the library; see $R/err.txt)"
+    elif [ "$SETUP" != 0 ]; then verdict="CONTROL FAILED: setup ${SETUP:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
     elif [ "$nfailed" -gt 0 ]; then verdict="CONTROL FAILED: $nfailed commits failed ($(grep -m1 '^failed' $R/write.log))"
     elif [ "$ncommit" -lt 5 ]; then verdict="CONTROL FAILED: only $ncommit commits by 20 seconds after power-on"
-    elif [ "$(level)" != 3 ]; then verdict="ok (no flush of the journal's deletion to check with $SYNC)"
+    elif [ "${LEVEL:--1}" -lt 0 ]; then verdict="CONTROL FAILED: the writer's synchronous level is unknown"
+    elif [ "$LEVEL" != 3 ]; then verdict="ok (no flush of the journal's deletion to check at synchronous level $LEVEL)"
     else verdict="ok"; fi
     printf '%-5s %-5s control, no fault: %d commits, %d failed => %s\n' $SYNC $fs $ncommit $nfailed "$verdict"
   else
@@ -98,21 +103,23 @@ for fs in $FS; do
     line=$(grep '^check:' $R/check.log 2>/dev/null)
     # Counter and rows -1: the tables are not there (the setup had not committed). "integrity none":
     # no database file, right only if nothing was committed. At most one loss is allowed, the commit
-    # in flight at the cut, with FULL or on a liar (both are that same commit, so never two).
-    verdict=$(echo "$line" | awk -v c=${committed:-0} -v full=$([ "$(level)" = 2 ] && echo 1 || echo 0) -v liar=$liar '{
+    # in flight at the cut, below EXTRA or on a liar (both are that same commit, so never two).
+    setupline
+    # below EXTRA (level 3) the commit point is not flushed, so the last commit may be rolled back
+    verdict=$(echo "$line" | awk -v c=${committed:-0} -v full=$([ "${LEVEL:-3}" -lt 3 ] && echo 1 || echo 0) -v liar=$liar '{
       ic=$3; sub(";","",ic); n=$5+0; rows=$7+0; last=$9+0; c+=0;
       if (n<0 && rows<0) { n=0; rows=0; last=0 }
       if (ic=="none") { if (c==0) print "ok (no database, and nothing was committed)"; else print "MISSING"; exit }
       if (ic!="ok") print "CORRUPT"; else if (n!=rows) print "INCONSISTENT"
       else if (rows!=last) print "GAP";
       else if (last<c-1 || (last<c && !full && !liar)) print "LOST " c-last;
-      else if (last<c && full) print "ok (the last commit rolled back, as FULL allows)";
+      else if (last<c && full) print "ok (the last commit rolled back, as below EXTRA is allowed)";
       else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK"
     if [ $cut = no ]; then
-      if grep -q 'giving up' $R/write.log 2>/dev/null; then verdict="NO CUT (the writer gave up first); $verdict"
-      elif ! grep -q '^setup 0' $R/write.log 2>/dev/null; then verdict="NO CUT (the writer never set up: $(head -1 $R/write.log 2>/dev/null)); $verdict"
+      if [ "$SETUP" != 0 ]; then verdict="NO CUT (the writer's setup failed: $(head -1 $R/write.log 2>/dev/null)); $verdict"
+      elif grep -q 'giving up' $R/write.log 2>/dev/null; then verdict="NO CUT (the writer gave up first); $verdict"
       else verdict="NO CUT (fewer than $n writes in 900 seconds); $verdict"; fi
     fi
     err=$(grep '^error:' $R/check.log 2>/dev/null); [ -n "$err" ] && verdict="$verdict; $err"
