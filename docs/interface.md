@@ -103,8 +103,12 @@ the stub does not depend on the register state it is called with. `SQLITE_TRANSI
 
 `make -f Makefile.amiga build/amiga/libsqlite3.a`: for programs that would rather link than open the library
 themselves. It is made from the SFD (`sfdc --mode=stubs`, one object per function, so a program links only
-what it calls), the client header's wrappers compiled as real functions (`src/stub_wrappers.c`), and sfdc's
-`autoopen` entry, which makes libnix open `sqlite3.library` at start-up and close it at exit. A program that
-links it needs no `OpenLibrary()` and no `SQLite3Base` of its own (one that defines its own, like the boundary
-client, does not pull the auto-open in), and can pass `sqlite3_free` by name as a destructor.
+what it calls), the client header's wrappers compiled as real functions (`src/stub_wrappers.c`), and an
+auto-open (`src/stub_autoopen.c`) that opens `sqlite3.library` before `main` and closes it at exit, at the
+point in start-up where libnix opens its own libraries. It asks for the version the link library was made
+from and stops the program with a message if only an older library is there. (sfdc's `autoopen` entry is not
+used: libnix's list opens every library at one version, `__oslibversion`, so it would take an older
+`sqlite3.library` without the newer entries, and the program would call through a vector that is not there.)
+A program that links it needs no `OpenLibrary()` and no `SQLite3Base` of its own (one that defines its own,
+like the boundary client, does not pull the auto-open in), and can pass `sqlite3_free` by name as a destructor.
 `test/link_client.c` does that, with a 4 KB stack: under volamos (`make test-abi-volamos`) and on Kickstart 3.1.

@@ -6,7 +6,7 @@
 **     launcher [--log FILE] <program> [args...] [--then <program> [args...]] ...
 **
 ** --log sends the output of every command to FILE. Commands run one after another in the same
-** session, and the exit status is that of the last.
+** session; the first that fails ends the chain, and its exit status is the launcher's.
 */
 #include <string.h>
 #include <dos/dos.h>
@@ -34,6 +34,7 @@ int main(int argc, char **argv){
     i++;                                          /* skip --then */
     if( !cmd[0] ) continue;
     rc = log ? SystemTags((STRPTR)cmd, SYS_Output, (ULONG)log, TAG_DONE) : SystemTags((STRPTR)cmd, TAG_DONE);
+    if( rc ) break;                               /* the first failure ends the chain and is the result */
   }
   if( log ) Close(log);
   return rc < 0 ? 20 : (int)rc;

@@ -186,16 +186,21 @@ static BPTR LibExpunge(struct Library *base __asm("a6"));
 static ULONG gSerial;
 
 /* The opener is alive if its task is the running one or on the ready or waiting list, and the token
-** we planted is still on that task's list. Under Forbid: the lists must not change meanwhile. */
+** we planted is still on that task's list. The task lists are walked under Disable: an interrupt's
+** Signal moves a task from the waiting list to the ready one, and under Forbid alone a walk that has
+** passed the ready list when that happens finds the task on neither (a live opener taken for dead).
+** The token list only changes under Forbid; that is enough for the rest. */
 static int openerAlive(struct Opener *o)
 {
   struct Node *n;
   struct Task *t = o->owner;
   int found, alive = 0;
   Forbid();
+  Disable();
   found = SysBase->ThisTask==t;
   for(n=SysBase->TaskReady.lh_Head; !found && n->ln_Succ; n=n->ln_Succ) found = (n==(struct Node *)t);
   for(n=SysBase->TaskWait.lh_Head; !found && n->ln_Succ; n=n->ln_Succ) found = (n==(struct Node *)t);
+  Enable();
   if( found ){
     for(n=t->tc_MemEntry.lh_Head; n->ln_Succ; n=n->ln_Succ){
       if( n==(struct Node *)o->token ){ alive = (o->payload[0]==o->serial); break; }

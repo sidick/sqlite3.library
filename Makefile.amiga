@@ -116,18 +116,22 @@ $(B)/abi_client_vbcc: test/abi_client.c $(GEN)/sqlite3.h $(GEN)/inline/sqlite3_v
 # links this needs no OpenLibrary and no SQLite3Base of its own, and can pass a library function by name.
 SFDC     = $(TOOLCHAIN)/bin/sfdc -q --target=m68k-amigaos
 STUBDIR  = $(B)/stubs
-STUBCFLAGS = -Os $(CPU) -w -DSQLITE3_BUILD_STUBS -I$(GEN) -I$(SQLITE) -Isrc
+STUBCFLAGS = -Os $(CPU) -Wall -DSQLITE3_BUILD_STUBS -I$(abspath $(GEN)) -I$(abspath $(SQLITE)) -I$(abspath src)
 
-$(STUBDIR)/.stamp: $(GEN)/sqlite3.sfd $(GEN)/sqlite3.h
+# sfdc's own auto-open is not used: libnix's list opens every library at one version (src/stub_autoopen.c).
+$(STUBDIR)/.stamp: $(GEN)/sqlite3.sfd $(GEN)/sqlite3.h Makefile.amiga
 	rm -rf $(STUBDIR); mkdir -p $(STUBDIR)
 	$(SFDC) --mode=stubs -o '$(STUBDIR)/%f.c' $(GEN)/sqlite3.sfd
-	$(SFDC) --mode=autoopen -o $(STUBDIR)/sqlite3_autoopen.c $(GEN)/sqlite3.sfd
 	@touch $@
 
-$(B)/libsqlite3.a: $(STUBDIR)/.stamp src/stub_wrappers.c
-	cd $(STUBDIR) && for f in *.c; do $(abspath $(CC)) $(STUBCFLAGS:-I%=-I$(CURDIR)/%) -c $$f || exit 1; done
+$(B)/libsqlite3.a: $(STUBDIR)/.stamp src/stub_wrappers.c src/stub_autoopen.c src/version.h
+	cd $(STUBDIR) && for f in *.c; do $(abspath $(CC)) $(STUBCFLAGS) -c $$f || exit 1; done
 	$(CC) $(STUBCFLAGS) -c -o $(STUBDIR)/stub_wrappers.o src/stub_wrappers.c
+	$(CC) $(STUBCFLAGS) -c -o $(STUBDIR)/stub_autoopen.o src/stub_autoopen.c
 	rm -f $@; $(TOOLCHAIN)/bin/m68k-amigaos-ar rcs $@ $(STUBDIR)/*.o
 
 $(B)/link_client: test/link_client.c $(B)/libsqlite3.a $(B)/softfloat.o
 	$(CC) -Os $(CPU) -Wall -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/link_client.c $(B)/softfloat.o -L$(B) -lsqlite3
+
+$(B)/lib_multi: test/lib_multi.c $(GEN)/sqlite3.h
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_multi.c

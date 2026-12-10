@@ -110,6 +110,13 @@ is on the task's list exactly while it is the same task. Tested on real Kickstar
 `test/lib_dead.c` leaves a write transaction open and exits, and the next program finds the database
 free and the write rolled back. (Before the token, it did not: the next process was at the same address.)
 
+The check that the task is still there walks exec's ready and waiting lists under `Disable`, not just
+`Forbid`: an interrupt's `Signal` moves a waiting task to the ready list, and a walk that had already passed
+the ready list would then find a live task on neither and close its connections under it.
+`test/lib_multi.c` found that: several programs write to one database through the library at once, while
+another begins a write and exits without closing anything. All the writes must arrive, none of the dead
+one's, and the file must pass `integrity_check` (`tools/test-lib-on-amigaos.sh`, on Kickstart 3.1).
+
 Not covered:
 
 - A program run from a Shell that exits *without* `CloseLibrary` (it forgot, or its exit handler did not run).
