@@ -36,7 +36,7 @@ int main(void)
   CHECK(sqlite3_exec(other, "INSERT INTO t VALUES(3)", 0, 0, 0)==SQLITE_BUSY);
 
   amilib_reap(&gState);
-  CHECK(gState.dbs==0);
+  CHECK(amilib_tracked(&gState)==0);
 
   CHECK(sqlite3_exec(other, "INSERT INTO t VALUES(3)", 0, 0, 0)==SQLITE_OK);
   CHECK(sqlite3_prepare_v2(other, "SELECT count(*), max(x) FROM t", -1, &st, 0)==SQLITE_OK);

@@ -96,16 +96,31 @@ AmigaOS has no resource tracking: a killed program closes nothing, and a library
 opener has gone. The library owns the DOS handles, so a dead client cannot leave a *file* locked. What
 it can leave is its entries in the lock table, with a journal on disk.
 
-The recovery is designed in, not yet complete. When a lock request fails with busy,
-`amiLock` calls a registered hook (`amivfs_set_reaper`) with no library locks held, then tries once
-more. The hook's job (Phase 2, library packaging) is to find clients whose task no longer exists and
-close their connections: an ordinary `sqlite3_close()` rolls back an open transaction and releases
-every lock through the normal path. Tested with a stand-in hook that closes a connection in the
-middle of a write transaction (`test_dead_client`).
+`sqlite3.library` finds dead clients by looking. Each `OpenLibrary()` gets its own base (`src/lib_main.c`),
+recording the task that opened it and the connections it made (`src/lib_track.c`). Two things make the
+library look: every `Open`, and any lock request that is refused as busy (`amiLock` calls a hook with no
+library lock held, then tries once more). For each opener whose task has gone, the library finalizes the
+statements it left, closes its connections with `sqlite3_close_v2()`, which rolls back an open transaction
+and releases every lock through the normal path, and drops its base.
 
-Not covered: a client killed while *inside* a library call that holds a library-wide mutex. The
-window is small (the table mutex is held only for bookkeeping), and it is the same exposure every
-shared library using semaphores has.
+Whether a task has gone cannot be told from its address: AmigaOS hands a dead task's address to the next
+one at once (a program started from the same Shell often gets it). So at `Open` the library puts a small
+`MemList` on the opener's `tc_MemEntry` list. exec frees that list when the task is removed, so the node
+is on the task's list exactly while it is the same task. Tested on real Kickstart 3.1:
+`test/lib_dead.c` leaves a write transaction open and exits, and the next program finds the database
+free and the write rolled back. (Before the token, it did not: the next process was at the same address.)
+
+Not covered:
+
+- A client killed while *inside* a library call that holds a library-wide mutex. The window is small (the
+  table mutex is held only for bookkeeping), and it is the same exposure every shared library using
+  semaphores has.
+- `sqlite3_close_v2()` with statements still open, followed by the client dying: SQLite keeps the
+  connection as a "zombie" until the last statement is finalized, and the library no longer tracks it, so
+  its locks stay. Blob handles and backups left open keep a connection a zombie in the same way. A
+  client that uses `close_v2` that way should finalize before it exits.
+- Memory a client allocated with `sqlite3_malloc()` and never freed stays allocated until the library is
+  expunged.
 
 ## Sync
 

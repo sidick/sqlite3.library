@@ -39,6 +39,7 @@ int amilib_shutdown(void *base);
 ** short for SQLite, and if so amilib_run() calls fn(arg) on a stack of the library's own. */
 int amilib_switch(void);
 void amilib_run(void (*fn)(void *), void *arg);
+void amilib_stack_init(void);
 void amilib_stack_free_all(void);       /* when the library is expunged */
 
 /* Opener tracking (src/lib_track.c). "base" is the library base the caller used: on the
@@ -50,8 +51,9 @@ int amilib_close(void *base, sqlite3 *db);
 int amilib_close_v2(void *base, sqlite3 *db);
 
 typedef struct Tracked Tracked;
-typedef struct OpenerState { Tracked *dbs; } OpenerState;
+typedef struct OpenerState { int unused; } OpenerState;   /* an opener's identity; its connections are in lib_track.c's list */
 OpenerState *amilib_state(void *base);        /* defined by the platform: lib_main.c, or the host stub */
+int amilib_tracked(OpenerState *st);
 void amilib_reap(OpenerState *st);            /* close every connection an opener left open */
 
 #endif

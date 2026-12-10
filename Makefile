@@ -10,6 +10,7 @@ test-host: test-lockmgr test-localtime $(B)/vfs_test
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) test-abi; else echo 'test-abi skipped: no 68k toolchain at $(TOOLCHAIN)'; fi
 
 test-localtime: test/localtime_test.c src/os_time.c
+	@mkdir -p $(B)
 	$(CC) -O2 -DAMI_LOCALTIME=ami_localtime -o $(B)/localtime_test test/localtime_test.c src/os_time.c
 	$(B)/localtime_test
 

@@ -19,6 +19,7 @@
 int amilib_switch(void){ static int v = -1; if( v<0 ) v = getenv("AMILIB_FORCE_SWITCH")!=0; return v; }
 void amilib_run(void (*fn)(void *), void *arg){ fn(arg); }
 void amilib_stack_free_all(void){}
+void amilib_stack_init(void){}
 #else
 
 #include <exec/types.h>
@@ -46,12 +47,9 @@ struct StackBlock {
 
 static struct StackBlock *gFree;
 static struct SignalSemaphore gStackLock;
-static int gStackLockInit;
 
-static void lockInit(void)
-{
-  if( !gStackLockInit ){ InitSemaphore(&gStackLock); gStackLockInit = 1; }
-}
+/* Called once, from the library's init, before anyone can be inside it. */
+void amilib_stack_init(void){ InitSemaphore(&gStackLock); }
 
 static ULONG freeStack(void)
 {
@@ -76,7 +74,6 @@ int amilib_switch(void)
 static struct StackBlock *takeBlock(void)
 {
   struct StackBlock *b;
-  lockInit();
   ObtainSemaphore(&gStackLock);
   b = gFree;
   if( b && b->size==amilib_stack_size ) gFree = b->next;

@@ -639,7 +639,8 @@ def real_call(e, pfx=""):
             else:
                 args.append("(%s)(((sqlite3_uint64)%s%s << 32) | %s%s)" % (p.ctype, pfx, hi.name, pfx, lo.name))
         else:
-            args.append(pfx + next(it).name)
+            q = next(it)
+            args.append(("*" + pfx + q.name) if (pfx and q.ctype == "va_list") else pfx + q.name)
     if f.name in OVERRIDE:  # hand-written: it also gets the caller's library base
         args.insert(0, pfx + "base")
     return "%s(%s)" % (OVERRIDE.get(f.name, f.name), ", ".join(args))
@@ -648,7 +649,7 @@ def real_call(e, pfx=""):
 def call_expr(e, pfx=""):
     f = e.f
     if f.variadic:
-        names = [pfx + p.name for p in e.params]
+        names = [("*" + pfx + p.name) if (pfx and p.ctype == "va_list") else pfx + p.name for p in e.params]
         if e.name in OVERRIDE:
             names.insert(0, pfx + "base")
         return "%s(%s)" % (OVERRIDE.get(e.name, "amilib_" + e.name), ", ".join(names))
@@ -671,20 +672,21 @@ def body(e, pfx="", store=None):
     return "  %s = %s;" % (store, call) if store else "  return %s;" % call
 
 
-def uses_va_list(e):
-    return any(p.ctype == "va_list" for p in e.params)
-
 
 def entry_code(e):
     sig = ", ".join(["void *base REG(a6)"] + ["%s REG(%s)" % (p.decl(), r) for p, r in zip(e.params, e.regs)])
-    if not e.deep or uses_va_list(e):
+    if not e.deep:
         return "/* shallow */\n%s ent_%s(%s)\n{\n  (void)base;\n%s\n}" % (e.ret, e.name, sig, body(e))
     # Deep: if the caller's stack is short, run on a stack of the library's. The arguments are
     # packed into a frame on the caller's stack and the thunk reads them from there.
-    fields = ["  void *base;"] + ["  %s;" % p.decl() for p in e.params]
+    # A va_list is an array type on some hosts and cannot be copied into a frame; the frame
+    # holds a pointer to the entry's own (which lives as long as the call).
+    fields = ["  void *base;"] + [("  va_list *%s;" % p.name) if p.ctype == "va_list" else "  %s;" % p.decl()
+                                   for p in e.params]
     if e.ret != "void" and not is_wide(e.f.ret):
         fields.append("  %s r;" % e.ret)
-    sets = ["  f.base = base;"] + ["  f.%s = %s;" % (p.name, p.name) for p in e.params]
+    sets = ["  f.base = base;"] + [("  f.%s = &%s;" % (p.name, p.name)) if p.ctype == "va_list"
+                                 else "  f.%s = %s;" % (p.name, p.name) for p in e.params]
     direct = body(e).replace("\n", "\n  ").lstrip()
     if e.ret == "void" or is_wide(e.f.ret):
         direct += "\n    return;"          # the frame path below must not run as well
