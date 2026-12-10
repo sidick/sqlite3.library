@@ -137,46 +137,32 @@ int main(void)
     CHECK(scalar(o, "SELECT count(*) FROM t")==10);       /* this read rolls the journal back */
     sqlite3_close(o); }
   checkRecovered(path, "a live program recovered first");
-  chmod(path, 0);                                         /* opening it now would fail, and be retried */
-  /* (chmod does not stop root: the checks that rely on it are skipped then) */
   amilib_recover();
+  CHECK(!amilib_recover_pending());
+
+  /* dead, and the database cannot be opened when recovery runs: it is tried once, then left to the next
+  ** program that opens it for writing */
+  fresh(path);
+  leaveWriting(base, path, "delete");
+  amilib_reap(&gState, 1);
+  CHECK(amilib_recover_pending());
+  chmod(path, 0);
+  amilib_recover();
+  CHECK(!amilib_recover_pending());
   chmod(path, 0644);
-  CHECK(!amilib_recover_pending());                       /* dropped: the journal had gone */
+  { sqlite3 *o;
+    CHECK(sqlite3_open(path, &o)==SQLITE_OK);
+    CHECK(scalar(o, "SELECT count(*) FROM t")==10);       /* the next opener rolls it back */
+    sqlite3_close(o); }
+  checkRecovered(path, "recovery failed, then the next opener");
 
-  /* dead, and the database cannot be opened when recovery runs: it is tried again, RECOVER_TRIES (20)
-  ** attempts in all, then left to the next opener */
-  { int k;
-    fresh(path);
-    leaveWriting(base, path, "delete");
-    amilib_reap(&gState, 1);
-    chmod(path, 0);
-    amilib_recover();
-    CHECK(geteuid()==0 || amilib_recover_pending());      /* kept for the next call */
-    chmod(path, 0644);
-    amilib_recover();
-    CHECK(!amilib_recover_pending());
-    checkRecovered(path, "a retried recovery");
-    fresh(path);
-    leaveWriting(base, path, "delete");
-    amilib_reap(&gState, 1);
-    chmod(path, 0);
-    for(k=0; k<19; k++) amilib_recover();
-    CHECK(geteuid()==0 || amilib_recover_pending());      /* 19 attempts: one left */
-    amilib_recover();
-    CHECK(!amilib_recover_pending());                     /* the 20th: given up */
-    chmod(path, 0644);
-    { sqlite3 *o;
-      CHECK(sqlite3_open(path, &o)==SQLITE_OK);
-      CHECK(scalar(o, "SELECT count(*) FROM t")==10);     /* the next opener rolls it back */
-      sqlite3_close(o); }
-    checkRecovered(path, "recovery given up, then the next opener"); }
-
-  /* dead, and its database deleted before recovery, the journal left: dropped at once, not retried */
+  /* dead, and its database deleted before recovery, the journal left: nothing to do */
   { char journal[80];
     snprintf(journal, sizeof(journal), "%s-journal", path);
     fresh(path);
     leaveWriting(base, path, "delete");
     amilib_reap(&gState, 1);
+    CHECK(amilib_recover_pending());
     unlink(path);
     amilib_recover();
     CHECK(!amilib_recover_pending());

@@ -113,7 +113,7 @@ static struct Library *LibInit(struct Library *base __asm("d0"), BPTR seg __asm(
 
 /* The first Open does the rest, in the caller's own process: it needs dos.library, and the
 ** process that loads a library from disk is not one to do much in. */
-static void reapDead(int atOpen);
+static void reapDead(void);
 static void reapHook(void);
 static void reapThunk(void *st);
 static int startupBody(void);
@@ -153,7 +153,7 @@ static struct Library *LibOpen(struct Library *base __asm("a6"))
   m->lib.lib_OpenCnt++;                       /* keeps it from being expunged while we work */
   m->lib.lib_Flags &= ~LIBF_DELEXP;
   Permit();
-  reapDead(1);                                /* openers that died since: their locks go now (no lock held) */
+  reapDead();                                 /* openers that died since: their locks go now (no lock held) */
   ObtainSemaphore(&gLock);
   o = (struct Opener *)MakeLibrary((APTR)amilib_vectors, 0, 0, sizeof(struct Opener), 0);
   if( o ){
@@ -250,35 +250,32 @@ static void dropToken(struct Opener *o)
 
 static void reapThunk(void *st){ amilib_reap((OpenerState *)st, 0); }
 static void reapDeadThunk(void *st){ amilib_reap((OpenerState *)st, 1); }
-/* Recovery runs in whichever program called OpenLibrary, about a database that is not its own: a disk
-** that has gone must not put up a requester in it. */
-static void recoverThunk(void *unused)
-{
-  void *old = os_requesters_off();
-  amilib_recover();
-  os_requesters_on(old);
-}
+static void recoverThunk(void *unused){ amilib_recover(); }
 static void shutdownThunk(void *unused){ amivfs_close_all(); sqlite3_shutdown(); }
 
 /* A program that is killed closes nothing and never calls CloseLibrary. Find openers whose task
 ** has gone, abandon their connections (releasing their locks, calling none of their code) and drop their
-** bases. Then roll back from its journal any write one left open (amilib_recover). One that cannot be yet
-** is tried again at a later Open, or at a pass that finds another dead opener; not at every refused lock,
-** which come many to the second while a program waits, and one from recovery's own connection. A write under journal_mode=OFF cannot be undone
-** (docs/locking.md). Called when a lock is refused and at every Open, with no library lock held. */
-static void reapDead(int atOpen)
+** bases. Then roll back from its journal any write one left open (amilib_recover), once all are released.
+** A write under journal_mode=OFF cannot be undone (docs/locking.md). Called when a lock is refused and at
+** every Open, with no library lock held.
+**
+** This runs in whichever program called, about files that are not its own, so DOS requesters are off: a
+** dead program's disk that has gone must not stop this one. */
+static void reapDead(void)
 {
   struct Opener *dead = 0, **pp, *o;
-  int found = 0;
+  void *old;
   /* Releasing files and recovering are DOS calls, which a plain Task cannot make. It can still OpenLibrary;
   ** the next process to do so reaps instead. (A refused lock is always in a process: it made DOS calls.) */
   if( SysBase->ThisTask->tc_Node.ln_Type!=NT_PROCESS ) return;
   ObtainSemaphore(&gLock);
   for(pp=&gOpeners; (o = *pp)!=0; ){
-    if( !openerAlive(o) ){ *pp = o->next; o->next = dead; dead = o; found = 1; }
+    if( !openerAlive(o) ){ *pp = o->next; o->next = dead; dead = o; }
     else pp = &o->next;
   }
   ReleaseSemaphore(&gLock);
+  if( !dead ) return;
+  old = os_requesters_off();
   while( (o = dead)!=0 ){
     struct Master *m = o->master;
     dead = o->next;
@@ -288,10 +285,11 @@ static void reapDead(int atOpen)
     ** has just counted itself (Open), and an opener is only counted down by being found in the list. */
     Forbid(); m->lib.lib_OpenCnt--; Permit();
   }
-  if( (found || atOpen) && amilib_recover_pending() ) amilib_run(recoverThunk, 0);   /* after the whole pass */
+  amilib_run(recoverThunk, 0);
+  os_requesters_on(old);
 }
 
-static void reapHook(void){ reapDead(0); }
+static void reapHook(void){ reapDead(); }
 
 static BPTR LibClose(struct Library *base __asm("a6"))
 {
