@@ -19,6 +19,8 @@
 #   FS       partitions to test (default: FFS0 PFS0 SFS0)
 #   CUTS     the cut points, in disk writes after boot (default: a spread of 13, up to about 80
 #            transactions; empty for the control runs alone)
+#   LIMIT    seconds of the host's time each run may take (default 3600; one takes seconds to
+#            minutes here); a run out of time fails, so raise it on a slow host
 #   SYNC     PRAGMA synchronous for the writer: EXTRA (the default) or FULL, as a name in any case
 #            or as 3 or 2; anything else is refused before the build (OFF and NORMAL allow losses
 #            this test does not model). The verdicts go by the level the writer reports, and a run
@@ -30,13 +32,14 @@
 # validator cannot repair after the cut (the verdict underneath is shown with it), when the checker
 # finished (it turns off requesters, so a volume it cannot write to fails rather than blocks). A
 # run that does not finish fails: the guest halted (its clock no longer moves), the emulator exited,
-# or the run got stuck (10 minutes of the host's time without reaching its time). If the writer's
+# or the run used up LIMIT. If the writer's
 # run ends that way after the cut, the machine is still reset and checked, for the database's result.
 # The cut runs cannot see a flush that was sent but lost; that SQLite asks for it is checked on the host
 # (test_dir_sync in test/vfs_test.c); the control run catches a journal flush that cannot be sent or
 # is refused, not one that is skipped.
 : ${WORK:?directory with fs.toml and fs.hdf from research/phase0/fs-matrix.sh}
 : ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${LIARS=FFS0 PFS0 SFS0}
+: ${LIMIT:=3600}
 : ${CUTS=40 97 151 230 333 418 560 702 876 1033 1500 2222 3001}
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
 case $(echo "$SYNC" | tr a-z A-Z) in FULL|2) SYNC=FULL;; EXTRA|3) SYNC=EXTRA;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
@@ -52,7 +55,7 @@ boot(){
   sed "s#^master = .*#master = \"$R/fs.hdf\"#" $WORK/fs.toml > $R/fs.toml
   copperline --config $R/fs.toml --noaudio --run $R/launcher --run-args "RunProg:crash_test $2:crash.db $SYNC" --run-stack 4096 \
     --control 127.0.0.1:0 --control-info $R/ccp.json 2>> $R/err.txt &
-  pid=$!
+  pid=$!; DEADLINE=$(( $(date +%s) + LIMIT ))
   i=0; while [ ! -s $R/ccp.json ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
   [ -s $R/ccp.json ] && return 0
   kill $pid 2>/dev/null; wait $pid 2>/dev/null; return 1
@@ -62,21 +65,25 @@ stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
 # shot [NAME]: a screenshot (NAME.png, default end.png) of the machine, if the emulator is running
 shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/${1:-end}.png\"}" > /dev/null 2>> $R/err.txt; }
 # runto T: run the machine to T emulated seconds. Stops on the way (the program's load) end a
-# run_until early, so it is asked again, for as long as the clock moves on within 10 calls and for
-# at most 10 minutes of the host's time. False
-# if the machine would not get there, with STOPPED saying why and where (halted, exited, or stuck). copperline-ctl prints
-# each message as one line of JSON; the reply is the one with "result".
+# run_until early, so it is asked again while the clock moves on; 10 calls in a row without that is
+# a halt. Each run (from its boot) has LIMIT seconds of the host's time, and a call still going then
+# is cut off. False if the machine does not get to T, with STOPPED saying why: the guest halted, the
+# emulator exited, or the time ran out. copperline-ctl prints each message as one line of JSON; the
+# reply is the one with "result".
 runto(){
-  k=0; now=; prev=; until=$(( $(date +%s) + 600 ))
+  k=0; now=
   while [ $k -lt 10 ]; do
-    [ $(date +%s) -gt $until ] && { STOPPED="the run got stuck short of $1 seconds, at ${now:-?} seconds, the clock still moving after 10 minutes"; return 1; }
-    r=$(ctl run_until "{\"seconds\":$1}" | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
-    [ -n "$r" ] && now=$r
-    [ -n "$now" ] && awk -v a="$now" -v b=$1 'BEGIN { exit !(a + 0 >= b - 0.05) }' && return 0
-    kill -0 $pid 2>/dev/null || { STOPPED="the emulator exited, at ${now:-?} seconds"; return 1; }
-    if [ -n "$now" ] && awk -v a="$now" -v b="${prev:-0}" -v p="$prev" 'BEGIN { exit !(p == "" || a + 0 > b + 0) }'; then k=0
+    left=$(( DEADLINE - $(date +%s) ))
+    [ $left -le 0 ] && { STOPPED="out of time ($LIMIT seconds of the host's) short of $1 seconds, at ${now:-?} (a slow host, or a hang)"; return 1; }
+    r=$(perl -e 'alarm shift; exec @ARGV' $left copperline-ctl --info $R/ccp.json run_until "{\"seconds\":$1}" 2>> $R/err.txt |
+        grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
+    if [ -n "$r" ]; then
+      case $(awk -v a="$r" -v p="$now" -v b=$1 'BEGIN { print (a+0 >= b-0.05) ? "there" : (p == "" || a+0 > p+0) ? "on" : "still" }') in
+        there) return 0;; on) k=0;; *) k=$((k+1));;
+      esac
+      now=$r
     else k=$((k+1)); fi
-    prev=$now
+    kill -0 $pid 2>/dev/null || { STOPPED="the emulator exited, at ${now:-?} seconds"; return 1; }
   done
   if [ -n "$now" ]; then STOPPED="the guest halted at $now seconds"
   else STOPPED="no reply from the emulator that gave a time"; fi
