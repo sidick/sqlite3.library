@@ -1,5 +1,6 @@
 #!/bin/sh
-# Reproduce the PFS3 and SFS flush reports (upstream/pfs3-flush.md, upstream/sfs-flush.md): run flushprobe on a
+# Show what a file system's flush reports when device writes fail (upstream/scsi-device-write-errors.md, and the
+# superseded upstream/pfs3-flush.md and upstream/sfs-flush.md): run flushprobe on a
 # partition of the disk research/phase0/fs-matrix.sh built, cut the disk under it after CUT device writes, and
 # print, every 10 ms of emulated time, the disk's request counts next to the probe's log.
 #   WORK   the directory fs-matrix.sh built (fs.hdf, fs.toml)
@@ -18,7 +19,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
 make -f Makefile.amiga build/amiga/launcher > /dev/null || exit 1
 mkdir -p "$OUT" && "$TOOLCHAIN/bin/m68k-amigaos-gcc" -Os -m68020-60 -noixemul -Wall -o "$OUT/flushprobe" upstream/flushprobe.c || exit 1
 case $TARGET in
-  ide|copperhf) IDE="{\"kind\":\"$TARGET\",\"unit\":0}";;
+  ide|copperhf) T="{\"kind\":\"$TARGET\",\"unit\":0}";;
   *)            echo "TARGET=$TARGET: ide or copperhf"; exit 1;;
 esac
 counts(){ tr -d '\n ' | grep -o '"\(cut\|requests\|reads\|writes\|flushes\|errored\)":[a-z0-9]*' | tr '\n' ' '; }
@@ -43,8 +44,8 @@ for fs in $FS; do
   stop(){ ctl shutdown > /dev/null 2>&1; sleep 1; kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; }
   i=0; while [ ! -s "$R/ccp.json" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
   [ -s "$R/ccp.json" ] || { echo "== $fs: the emulator did not start (see $R/err.txt)"; stop; fail=1; continue; }
-  # a run without the fault would look just like the SFS bug, so make sure it is in place
-  ctl disk.fault.set "{\"target\":$IDE,\"id\":\"c\",\"policy\":{\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$CUT},$action}]}}" \
+  # a run without the fault would look just like a flush that hides failed writes, so make sure it is in place
+  ctl disk.fault.set "{\"target\":$T,\"id\":\"c\",\"policy\":{\"rules\":[{\"op\":\"write\",\"after\":{\"writes\":$CUT},$action}]}}" \
     | grep -q '"result"' || { echo "== $fs: could not inject the fault"; stop; fail=1; continue; }
   echo "== $fs on $TARGET ($MODE after $CUT writes)"
   # the probe cannot write before 2 s: get there in one step, then every 10 ms print a line whenever the
@@ -54,7 +55,7 @@ for fs in $FS; do
   while [ $t -lt $end ]; do
     t=$((t+1))
     ctl run_until "{\"seconds\":$(printf '%d.%02d' $((t/100)) $((t%100)))}" > /dev/null || { why="the emulator stopped answering at $(printf '%d.%02d' $((t/100)) $((t%100))) s"; break; }
-    c=$(ctl disk.fault.stats "{\"target\":$IDE}" | counts)
+    c=$(ctl disk.fault.stats "{\"target\":$T}" | counts)
     l=$(tail -1 "$R/probe.log" 2>/dev/null)
     [ "$c$l" != "$prev" ] && { printf 't=%d.%02d %s| %s\n' $((t/100)) $((t%100)) "$c" "$l"; prev="$c$l"; }
     [ -z "$struck" ] && case $c in *'"cut":true'*|*'"errored":'[1-9]*) struck=$t; end=$((t+150));; esac
@@ -66,8 +67,8 @@ for fs in $FS; do
     fail=1
   fi
   ctl run_until '{"seconds":40}' > /dev/null
-  echo "-- at 40 s: $(ctl disk.fault.stats "{\"target\":$IDE}" | counts)"
-  ctl disk.fault.stats "{\"target\":$IDE}" > "$R/stats.json"
+  echo "-- at 40 s: $(ctl disk.fault.stats "{\"target\":$T}" | counts)"
+  ctl disk.fault.stats "{\"target\":$T}" > "$R/stats.json"
   ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null
   echo "-- probe.log ($R/probe.log), screen at 40 s: $R/end.png"; cat "$R/probe.log" 2>/dev/null; echo   # its last line may be cut short
   stop

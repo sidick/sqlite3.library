@@ -1,39 +1,36 @@
-/* Does a write that the disk fails reach the caller of scsi.device as an error? Writes one block, a few
-** times, with each command a file system may use, and logs what the device returned:
-**   CMD_WRITE           io_Error
-**   TD_WRITE64          io_Error (TD64; scsi.device 40 may not know it)
-**   NSCMD_TD_WRITE64    io_Error (NSD)
-**   HD_SCSICMD WRITE10  io_Error, scsi_Status and the sense key
-** and then reads the block back with CMD_READ, to compare how a failed read is reported.
-** Run it with upstream/run-devprobe.sh, on a disk with nothing mounted, with its block failing. Without the fault,
-** every line should read 0. */
+/* Does a write that the disk fails reach the caller of the device as an error? Sends one kind of request,
+** three times, to one block (LBA 64), and logs what the device returned:
+**   devprobe query        NSCMD_DEVICEQUERY: the device's type and the commands it says it supports
+**   devprobe write        CMD_WRITE           io_Error
+**   devprobe write64      TD_WRITE64          io_Error (TD64)
+**   devprobe nsdwrite64   NSCMD_TD_WRITE64    io_Error (NSD)
+**   devprobe scsiwrite    HD_SCSICMD WRITE10  io_Error, scsi_Status and the sense key
+**   devprobe read         CMD_READ            io_Error
+** One kind per run, so that the drive's own counts (Copperline's disk.fault.stats) show whether these
+** requests reached it. The buffer is longword aligned, from AllocMem(MEMF_PUBLIC), so a DMA driver takes
+** its usual path. Run with upstream/run-devprobe.sh on a disk with nothing mounted, with its block
+** failing; without the fault, every line should read 0. The device name is the second argument
+** (default scsi.device). */
 #include <stdio.h>
 #include <string.h>
 #include <exec/io.h>
+#include <exec/memory.h>
 #include <exec/errors.h>
 #include <devices/trackdisk.h>
 #include <devices/scsidisk.h>
+#include <devices/newstyle.h>
 #include <proto/exec.h>
 
-#ifndef TD_WRITE64
-#  define TD_WRITE64 25
-#endif
-#ifndef NSCMD_TD_WRITE64
-#  define NSCMD_TD_WRITE64 0xC001
-#endif
-
 #define LBA 64                                   /* well inside a blank disk */
-static UBYTE gBlock[512];
-static UBYTE gSense[18];
 
-static void io(FILE *log, struct IOStdReq *r, const char *name, UWORD cmd)
+static void io(FILE *log, struct IOStdReq *r, UBYTE *buf, const char *name, UWORD cmd)
 {
   int k;
   for(k=0; k<3; k++){
-    if( cmd!=CMD_READ ) memset(gBlock, 0x55+k, sizeof gBlock);
+    if( cmd!=CMD_READ ) memset(buf, 0x55+k, 512);
     r->io_Command = cmd;
-    r->io_Data = gBlock;
-    r->io_Length = sizeof gBlock;
+    r->io_Data = buf;
+    r->io_Length = 512;
     r->io_Offset = LBA * 512;                    /* the low 32 bits; io_Actual holds the high ones for TD64 */
     r->io_Actual = 0;
     DoIO((struct IORequest *)r);
@@ -42,55 +39,85 @@ static void io(FILE *log, struct IOStdReq *r, const char *name, UWORD cmd)
   }
 }
 
-static void scsi(FILE *log, struct IOStdReq *r)
+static void scsi(FILE *log, struct IOStdReq *r, UBYTE *buf)
 {
   struct SCSICmd sc;
-  UBYTE cdb[10];
+  UBYTE cdb[10], sense[18];
   int k;
   for(k=0; k<3; k++){
-    memset(gBlock, 0x66+k, sizeof gBlock);
+    memset(buf, 0x66+k, 512);
     memset(cdb, 0, sizeof cdb);
-    memset(gSense, 0, sizeof gSense);
+    memset(sense, 0, sizeof sense);
     cdb[0] = 0x2a;                               /* WRITE(10) */
     cdb[5] = LBA;
     cdb[8] = 1;                                  /* one block */
     memset(&sc, 0, sizeof sc);
-    sc.scsi_Data = (UWORD *)gBlock;
-    sc.scsi_Length = sizeof gBlock;
+    sc.scsi_Data = (UWORD *)buf;
+    sc.scsi_Length = 512;
     sc.scsi_Command = cdb;
     sc.scsi_CmdLength = sizeof cdb;
     sc.scsi_Flags = SCSIF_WRITE | SCSIF_AUTOSENSE;
-    sc.scsi_SenseData = gSense;
-    sc.scsi_SenseLength = sizeof gSense;
+    sc.scsi_SenseData = sense;
+    sc.scsi_SenseLength = sizeof sense;
     r->io_Command = HD_SCSICMD;
     r->io_Data = &sc;
     r->io_Length = sizeof sc;
     DoIO((struct IORequest *)r);
     fprintf(log, "%-18s try %d: io_Error %d scsi_Status %d sense key %d (%u bytes) scsi_Actual %lu\n", "HD_SCSICMD write", k,
-            (int)r->io_Error, (int)sc.scsi_Status, gSense[2] & 15, (unsigned)sc.scsi_SenseActual, (unsigned long)sc.scsi_Actual);
+            (int)r->io_Error, (int)sc.scsi_Status, sense[2] & 15, (unsigned)sc.scsi_SenseActual, (unsigned long)sc.scsi_Actual);
     fflush(log);
   }
 }
 
-int main(void)
+static void query(FILE *log, struct IOStdReq *r, UBYTE *buf)
 {
-  struct MsgPort *port;
-  struct IOStdReq *r;
+  struct NSDeviceQueryResult *q = (struct NSDeviceQueryResult *)buf;
+  memset(buf, 0, 512);
+  r->io_Command = NSCMD_DEVICEQUERY;
+  r->io_Data = q;
+  r->io_Length = sizeof(*q);
+  r->io_Actual = 0;
+  DoIO((struct IORequest *)r);
+  fprintf(log, "NSCMD_DEVICEQUERY        io_Error %d io_Actual %lu", (int)r->io_Error, (unsigned long)r->io_Actual);
+  if( r->io_Error==0 && r->io_Actual>=16 && q->nsdqr_DevQueryFormat==0 ){
+    UWORD *c = q->nsdqr_SupportedCommands;
+    fprintf(log, " type %u subtype %u commands", (unsigned)q->nsdqr_DeviceType, (unsigned)q->nsdqr_DeviceSubType);
+    while( c && *c ) fprintf(log, " %u", (unsigned)*c++);
+  }
+  fprintf(log, "\n");
+}
+
+int main(int argc, char **argv)
+{
+  const char *what = argc>1 ? argv[1] : "write";
+  const char *dev = argc>2 ? argv[2] : "scsi.device";
+  struct MsgPort *port = 0;
+  struct IOStdReq *r = 0;
+  UBYTE *buf = 0;
   FILE *log;
+  int rc = 20;
   if( !(log = fopen("RunProg:probe.log", "w")) ) return 20;
-  if( !(port = CreateMsgPort()) || !(r = (struct IOStdReq *)CreateIORequest(port, sizeof(*r))) ) return 20;
-  if( OpenDevice((STRPTR)"scsi.device", 0, (struct IORequest *)r, 0) ){ fprintf(log, "cannot open scsi.device 0\n"); return 20; }
-  fprintf(log, "scsi.device version %d.%d\n", r->io_Device->dd_Library.lib_Version, r->io_Device->dd_Library.lib_Revision);
-  io(log, r, "CMD_WRITE", CMD_WRITE);
-  io(log, r, "TD_WRITE64", TD_WRITE64);
-  io(log, r, "NSCMD_TD_WRITE64", NSCMD_TD_WRITE64);
-  scsi(log, r);
-  io(log, r, "CMD_READ", CMD_READ);
-  r->io_Command = CMD_UPDATE; DoIO((struct IORequest *)r);
-  fprintf(log, "%-18s        io_Error %d\ndone\n", "CMD_UPDATE", (int)r->io_Error);
-  CloseDevice((struct IORequest *)r);
-  DeleteIORequest((struct IORequest *)r);
-  DeleteMsgPort(port);
+  if( !(port = CreateMsgPort()) || !(r = (struct IOStdReq *)CreateIORequest(port, sizeof(*r)))
+   || !(buf = (UBYTE *)AllocMem(512, MEMF_PUBLIC)) ){
+    fprintf(log, "out of memory\n");
+  }else if( OpenDevice((STRPTR)dev, 0, (struct IORequest *)r, 0) ){
+    fprintf(log, "cannot open %s 0\n", dev);
+  }else{
+    fprintf(log, "%s version %d.%d, %s\n", dev, r->io_Device->dd_Library.lib_Version, r->io_Device->dd_Library.lib_Revision, what);
+    if( !strcmp(what, "query") ) query(log, r, buf);
+    else if( !strcmp(what, "write") ) io(log, r, buf, "CMD_WRITE", CMD_WRITE);
+    else if( !strcmp(what, "write64") ) io(log, r, buf, "TD_WRITE64", TD_WRITE64);
+    else if( !strcmp(what, "nsdwrite64") ) io(log, r, buf, "NSCMD_TD_WRITE64", NSCMD_TD_WRITE64);
+    else if( !strcmp(what, "scsiwrite") ) scsi(log, r, buf);
+    else if( !strcmp(what, "read") ) io(log, r, buf, "CMD_READ", CMD_READ);
+    else fprintf(log, "unknown request %s\n", what);
+    fprintf(log, "done\n");
+    CloseDevice((struct IORequest *)r);
+    rc = 0;
+  }
+  if( buf ) FreeMem(buf, 512);
+  if( r ) DeleteIORequest((struct IORequest *)r);
+  if( port ) DeleteMsgPort(port);
   fclose(log);
-  return 0;
+  return rc;
 }

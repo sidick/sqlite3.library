@@ -10,41 +10,50 @@ its data did not reach the disk, so it reports flushes and closes as done. Faile
 
 ## Versions
 
-| ROM | Machine | `scsi.device` | Failed `CMD_WRITE` | Failed `HD_SCSICMD` write | Failed `CMD_READ` |
-|---|---|---|---|---|---|
-| 3.0 | A1200, IDE | 37.64 | `io_Error` 0 | `io_Error` 0, status 0 | `io_Error` 3 |
-| 3.1 (40.68) | A1200, IDE | 40.12 | `io_Error` 0 | `io_Error` 0, status 0 | `io_Error` 3 |
-| 3.2 | A1200, IDE | 47.4 | `io_Error` 0 | `io_Error` 0, status 0 | `io_Error` 3 |
-| 3.1 (40.68) | A3000, SCSI | 40.12 | `io_Error` 0 | `io_Error` 45, CHECK CONDITION, sense key 3 | not tested (1) |
+Each cell is one boot of `devprobe` sending that request three times to a block whose requests fail; the
+drive's own counts (Copperline's `disk.fault.stats`) show each request reached it and failed there.
 
-`TD_WRITE64` and `NSCMD_TD_WRITE64` are refused (-3) by all of these. In the 3.2 run the drive saw each
-write twice (12 failed writes for 6 requests), as if the driver retried once, and still returned 0.
+| ROM | Machine | `scsi.device` | `CMD_WRITE` | `TD_WRITE64`, `NSCMD_TD_WRITE64` | `HD_SCSICMD` write | `CMD_READ` |
+|---|---|---|---|---|---|---|
+| 3.1 (40.68) | A1200, IDE | 40.12 | 0 | not supported (-3) | 0, status 0 | 3 |
+| 3.2 (47.96) | A1200, IDE | 47.4 | 0 | 0 | not run | not run |
+| 3.1 (40.68) | A3000, SCSI | 40.12 | 0 | not supported (-3) | 45, CHECK CONDITION, sense key 3 | (1) |
 
-On the A3000 the drive's error clearly reaches the driver: sent as `HD_SCSICMD`, the same failed write
-comes back with `io_Error` 45 (`HFERR_BadStatus`), CHECK CONDITION and the sense key that was injected
-(3, MEDIUM ERROR; 2, NOT READY for "not ready"). Through `CMD_WRITE` it comes back as success. On IDE,
-`HD_SCSICMD` (translated by the driver) loses it too.
+The numbers are the `io_Error` the device returned. 0 means the failed request was reported done.
 
-(1) On the A3000 the reads did not reach the drive (its read count stayed 0) and returned success, so
-this run says nothing about failed reads there.
+- **The same after a power cut.** With the drive cut (every request fails from then on), `CMD_WRITE`
+  still returns 0, on the A1200 and the A3000.
+- **The drive's error reaches the driver.** On the A3000, the same failed write sent as `HD_SCSICMD`
+  comes back with `io_Error` 45 (`HFERR_BadStatus`), CHECK CONDITION and the sense key that was injected
+  (3, MEDIUM ERROR; 2, NOT READY). Through `CMD_WRITE` it comes back as success. On the A1200's IDE a
+  failed `CMD_READ` is reported (`io_Error` 3, after the driver retried it 10 times).
+- **3.0** (`scsi.device` 37.64, A1200) gave the same for `CMD_WRITE`, `HD_SCSICMD` and `CMD_READ` in an
+  earlier run that sent them all in one boot, so that its counts do not show each request arriving.
+- **3.2's driver supports TD64 and NSD** (`NSCMD_DEVICEQUERY` lists commands 24 to 28 and 0xC000 to
+  0xC003), and a failed write through them is reported done as well.
+
+(1) On the A3000 the reads never reached the drive (its read count stayed 0) and returned success, so
+this says nothing about failed reads there.
 
 For comparison, Copperline's own `copperhf.device` returns an error for every one of these commands.
 
 ## How to reproduce
 
-`upstream/devprobe.c` opens the device, unit 0, on a blank 8 MB disk with nothing mounted, and writes
-LBA 64 three times each with `CMD_WRITE`, `TD_WRITE64`, `NSCMD_TD_WRITE64` and `HD_SCSICMD` WRITE(10),
-then reads it with `CMD_READ`, logging what the device returned. `upstream/run-devprobe.sh` runs it under
-Copperline, with that block's requests failing:
+`upstream/devprobe.c` opens the device, unit 0, on a blank 8 MB disk with nothing mounted, sends one
+kind of request three times to LBA 64 from an `AllocMem` buffer, and logs what the device returned.
+`upstream/run-devprobe.sh` runs it under Copperline with that block's requests failing, and prints the
+drive's counts next to it:
 
-    upstream/run-devprobe.sh                                                   # A1200, 3.1, writes fail
-    ROM=.../amiga-os-320-a1200.rom upstream/run-devprobe.sh                    # 3.2
-    MACHINE=A3000 ROM=.../amiga-os-310-a3000.rom upstream/run-devprobe.sh      # A3000 SCSI
-    OP=read upstream/run-devprobe.sh                                           # reads fail instead
+    upstream/run-devprobe.sh                                       # A1200, 3.1: CMD_WRITE, writes fail
+    REQ=scsiwrite upstream/run-devprobe.sh                         # HD_SCSICMD WRITE(10)
+    REQ=write ACTION=cut upstream/run-devprobe.sh                  # a power cut instead
+    REQ=read OP=read upstream/run-devprobe.sh                      # reads fail instead
+    REQ=query ROM=.../amiga-os-320-a1200.rom upstream/run-devprobe.sh
+    MACHINE=A3000 REQ=scsiwrite upstream/run-devprobe.sh           # A3000 SCSI (its 3.1 ROM by default)
 
 Copperline reports a failed IDE write as ATA does: after the last data word, the status register has
 ERR set, the error register `ABRT` or `UNC`, and the interrupt is raised (`src/ata.rs`,
-`command_error`). The same happens with `timing = "period"`, where the drive is busy for a realistic
+`command_error`). The same happened with `timing = "period"`, where the drive is busy for a realistic
 time first. On SCSI the drive answers CHECK CONDITION with sense data.
 
 ## What it does to file systems
