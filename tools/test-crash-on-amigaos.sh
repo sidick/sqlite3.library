@@ -35,7 +35,7 @@
 : ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${LIARS=FFS0 PFS0 SFS0}
 : ${CUTS=40 97 151 230 333 418 560 702 876 1033 1500 2222 3001}
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
-case $(echo "$SYNC" | tr a-z A-Z) in FULL|EXTRA|2|3) ;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
+case $(echo "$SYNC" | tr a-z A-Z) in FULL|2) SYNC=FULL;; EXTRA|3) SYNC=EXTRA;; *) echo "SYNC=$SYNC: FULL or EXTRA only"; exit 1;; esac
 make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/crash_test build/amiga/launcher > /dev/null || exit 1
 IDE='{"kind":"ide","unit":0}'
 pass=0; fail=0; fsfail=0
@@ -80,17 +80,17 @@ for fs in $FS; do
       now=$(ctl run_until '{"seconds":20}' | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
       now=${now:-0}; k=$((k+1))
     done
-    [ ${now%%.*} -lt 20 ] && shot
+    stopped=0; [ ${now%%.*} -lt 20 ] && { stopped=1; shot; }
     stop
     setupline
     ncommit=$(grep -c '^committed' $R/write.log 2>/dev/null); ncommit=${ncommit:-0}
     nfailed=$(grep -c '^failed' $R/write.log 2>/dev/null); nfailed=${nfailed:-0}
-    if [ ${now%%.*} -lt 20 ]; then
+    if [ $stopped = 1 ]; then
       verdict="CONTROL RUN STOPPED at $now seconds (the guest halted, perhaps crashed by the library, or the emulator failed; see $(seeing))"
     elif [ "$SETUP" != 0 ]; then verdict="CONTROL FAILED: setup ${SETUP:-never ran} ($(head -1 $R/write.log 2>/dev/null))"
+    elif [ -n "$BADLEVEL" ]; then verdict="CONTROL FAILED: $BADLEVEL"
     elif [ "$nfailed" -gt 0 ]; then verdict="CONTROL FAILED: $nfailed commits failed ($(grep -m1 '^failed' $R/write.log))"
     elif [ "$ncommit" -lt 5 ]; then verdict="CONTROL FAILED: only $ncommit commits by 20 seconds after power-on"
-    elif [ -n "$BADLEVEL" ]; then verdict="CONTROL FAILED: $BADLEVEL"
     elif [ "$LEVEL" = 2 ]; then verdict="ok (no flush of the journal's deletion to check at FULL)"
     else verdict="ok"; fi
     printf '%-5s %-5s control, no fault: %d commits, %d failed => %s\n' $SYNC $fs $ncommit $nfailed "$verdict"
@@ -131,7 +131,7 @@ for fs in $FS; do
       else if (last<c && full) print "ok (the last commit rolled back, as FULL allows)";
       else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
-    [ -n "$line" ] || verdict="NO CHECK"
+    [ -n "$line" ] || verdict="NO CHECK (see $(seeing))"
     if [ $cut = no ]; then
       if [ -z "$SETUP" ]; then verdict="NO CUT (the writer never set up: $(head -1 $R/write.log 2>/dev/null || echo no log)); $verdict"
       elif [ "$SETUP" != 0 ]; then verdict="NO CUT (the writer's setup failed: $(head -1 $R/write.log)); $verdict"
