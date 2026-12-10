@@ -5,7 +5,7 @@
 #   NO_VBCC    skip the vbcc client run (it needs the system math libraries)
 #   STACK      the caller's stack in bytes (default 262144; the library must also work with 4096)
 HERE=$(cd "$(dirname "$0")/.." && pwd); cd "$HERE" || exit 1
-make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/lib_dead build/amiga/launcher ${NO_VBCC:-build/amiga/abi_client_vbcc} > /dev/null || exit 1
+make -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/lib_dead build/amiga/launcher $([ -n "$NO_VBCC" ] || echo build/amiga/abi_client_vbcc) > /dev/null || exit 1
 make build/host/abi_ref > /dev/null && build/host/abi_ref > build/host/abi_ref.out
 : ${ROM:=$HOME/src/volamos/assets/amiga-os-310-a1200.rom}
 RUN=${RUN:-build/libtest}; rm -rf $RUN; mkdir -p $RUN/libs
