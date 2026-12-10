@@ -25,11 +25,12 @@ built:
 
     WORK=... tools/test-crash-on-amigaos.sh                    # synchronous=EXTRA, all three
     WORK=... SYNC=FULL FS=SFS0 tools/test-crash-on-amigaos.sh
-    WORK=... TARGET=copperhf tools/test-crash-on-amigaos.sh    # the disk on copperhf.device
+    WORK=... TARGET=ide tools/test-crash-on-amigaos.sh         # the disk on the A1200's IDE
 
-The disk is on the A1200's IDE, through the ROM's `scsi.device`, unless `TARGET=copperhf` puts it on
-Copperline's `copperhf.device` instead: the same disk image, through a driver that reports failed
-writes. There a lost commit fails the run; on IDE it is counted as the file system's (`LIARS`).
+By default the disk is on Copperline's `copperhf.device`, a driver that reports failed writes, and any
+lost commit fails the run: this is where the library's flushing is judged. `TARGET=ide` puts the same
+disk image on the A1200's IDE, through the ROM's `scsi.device`, which does not report them (below).
+There only consistency is judged, and lost commits are counted as the file system's (`LIARS`).
 
 ## Results (Kickstart 3.1, SQLite's default rollback journal)
 
@@ -95,7 +96,7 @@ before it was. So on these drivers, the transaction being committed at the momen
 reported committed and then be missing after the reboot. Under `FULL` that can come on top of the
 rollback `FULL` allows, two in all (SFS, above). After the cut the driver goes on reporting writes done
 without sending them to the drive (`upstream/scsi-device-write-errors.md`), so a commit started then
-can be reported too; the crash test allows for that on this driver (`LIARS`). The database is still
+can be reported too. The database is still
 consistent. On `copperhf.device` no such loss happened (Results).
 
 Why the two file systems lose different numbers was not looked into. Not ours to fix, nor the file
@@ -119,16 +120,15 @@ database on SFS or PFS3, not FFS. Behind the ROM's `scsi.device` none of the thr
 transaction reported committed survives a power cut at that moment; SFS and PFS3 do promise a
 consistent database. Behind a driver that reports failed writes they lost none (Results).
 
-Behind the ROM's `scsi.device` every file system tested can lose the commits reported at or after the
-cut, so the cut runs there count those as the file system's; a commit reported before the cut that
-went missing still fails the run, since the driver was honest until then. On `copperhf.device` any
-lost commit fails the run. Two other checks cover the library too: on the host,
-`test_dir_sync` in `test/vfs_test.c` checks that the VFS asks for the flush under `EXTRA`; on
-Kickstart, the crash script's control run (the same writer, no fault, 20 seconds) must commit with none
-failing, and under `EXTRA` a journal directory that cannot be locked, or a flush the file system
-refuses where its reply is believed (`docs/locking.md`, Sync), fails every commit there. Whether a
-flush that was sent and not refused reaches the disk is the file system's answer, which is what the cut
-runs measure. The counts above, `EXTRA` against `FULL`, agree.
+Behind the ROM's `scsi.device` every file system tested can lose reported commits, so the cut runs
+there cannot tell a write wrongly reported done from the library forgetting to flush, and judge only
+consistency. On `copperhf.device`, the default, they can: any lost commit fails the run. Two other
+checks cover the library too: on the host, `test_dir_sync` in `test/vfs_test.c` checks that the VFS
+asks for the flush under `EXTRA`; on Kickstart, the crash script's control run (the same writer, no
+fault, 20 seconds) must commit with none failing, and under `EXTRA` a journal directory that cannot be
+locked, or a flush the file system refuses where its reply is believed (`docs/locking.md`, Sync), fails
+every commit there. Whether a flush that was sent and not refused reaches the disk is the file system's
+answer, which is what the cut runs measure. The counts above, `EXTRA` against `FULL`, agree.
 
 ## To report upstream
 
