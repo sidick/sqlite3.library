@@ -1,7 +1,7 @@
 /*
-** Test launcher for copperline --run. The programs under test still use the system's soft-float
-** library (until the library carries its own), and the minimal boot volume has no LIBS: with it.
-** This adds RunProg:libs to LIBS: and then runs the real program(s). It does no floating point itself.
+** Test launcher for copperline --run. The minimal boot volume has no LIBS: with the libraries under test
+** (sqlite3.library). This adds RunProg:libs to LIBS: and then runs the real program(s). The programs do their own
+** double arithmetic (src/softfloat.c), so no system math library is needed for them either.
 **
 **     launcher [--log FILE] <program> [args...] [--then <program> [args...]] ...
 **

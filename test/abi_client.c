@@ -203,7 +203,7 @@ int main(void)
 {
   sqlite3 *db; char *err = 0;
   setvbuf(stdout, 0, _IOLBF, 0);
-  if( !OPEN_LIB() ){ pr("cannot open sqlite3.library\n"); return 20; }
+  if( !OPEN_LIB() ){ printf("cannot open sqlite3.library\n"); return 20; }   /* not pr(): that is in the library */
   CHECK(sqlite3_initialize()==SQLITE_OK);
   CHECK(sqlite3_open(":memory:", &db)==SQLITE_OK);
   CHECK(sqlite3_exec(db, "CREATE TABLE t(i INTEGER, d REAL)", 0, 0, &err)==SQLITE_OK);

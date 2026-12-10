@@ -8,8 +8,7 @@
 : ${WORK:?directory where research/phase0/fs-matrix.sh built fs.toml and fs.hdf}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 cd "$HERE" && make -f Makefile.amiga build/amiga/exit_test build/amiga/launcher > /dev/null || exit 1
-: ${MATHLIB:=$HOME/amiga/wb314/full/Libs/mathieeedoubbas.library}
-RUN=$WORK/exitrun; rm -rf $RUN; mkdir -p $RUN/libs; cp $MATHLIB $RUN/libs/
+RUN=$WORK/exitrun; rm -rf $RUN; mkdir -p $RUN/libs
 cp build/amiga/exit_test build/amiga/launcher $RUN/
 for variant in release leak; do
   xdftool $WORK/fs.hdf open part=FFS0 + format FFS0 ffs+intl > /dev/null     # a clean FFS partition each time

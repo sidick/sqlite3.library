@@ -78,7 +78,10 @@ int main(void)
     0x4340000000000000ULL, 0x4340000000000001ULL, 0x3CA0000000000000ULL, 0x7FE0000000000000ULL, 0x0360000000000000ULL,
   };
   const int ns = sizeof(special)/sizeof(special[0]);
-  long long i, n = 20000000;
+#ifndef N_ITER
+#define N_ITER 20000000
+#endif
+  long long i, n = N_ITER;
   int x, y;
 
   for(x=0; x<ns; x++) for(y=0; y<ns; y++) both(dbl(special[x]), dbl(special[y]));

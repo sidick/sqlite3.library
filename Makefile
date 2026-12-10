@@ -4,7 +4,7 @@ CFLAGS  = -O2 -g -std=c99 -D_GNU_SOURCE -Wall -Wno-unused-parameter -Wno-missing
           -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h
 B       = build/host
 
-.PHONY: test-host test-lockmgr test-localtime test-softfloat test-tsan test-asan clean
+.PHONY: test-softfloat-68k test-host test-lockmgr test-localtime test-softfloat test-softfloat-full test-tsan test-asan clean
 test-host: test-lockmgr test-localtime test-softfloat $(B)/vfs_test
 	$(B)/vfs_test
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) test-abi; else echo 'test-abi skipped: no 68k toolchain at $(TOOLCHAIN)'; fi
@@ -14,11 +14,24 @@ test-localtime: test/localtime_test.c src/os_time.c
 	$(CC) -O2 -DAMI_LOCALTIME=ami_localtime -o $(B)/localtime_test test/localtime_test.c src/os_time.c
 	$(B)/localtime_test
 
-# Our own double arithmetic against the host's, bit for bit.
+# Our own double arithmetic against the host's, bit for bit. The default is a few seconds; the full run
+# (667 million checks, minutes) is test-softfloat-full and is what to run after touching src/softfloat.c.
 test-softfloat: test/softfloat_test.c src/softfloat.c
 	@mkdir -p $(B)
-	$(CC) -O2 -std=c99 -DSF_PREFIX=sf_ -o $(B)/softfloat_test test/softfloat_test.c src/softfloat.c -lm
+	$(CC) -O2 -std=c99 -DSF_PREFIX=sf_ -DN_ITER=1000000 -o $(B)/softfloat_test test/softfloat_test.c src/softfloat.c -lm
 	$(B)/softfloat_test
+test-softfloat-full: test/softfloat_test.c src/softfloat.c
+	@mkdir -p $(B)
+	$(CC) -O2 -std=c99 -DSF_PREFIX=sf_ -DN_ITER=20000000 -o $(B)/softfloat_test_full test/softfloat_test.c src/softfloat.c -lm
+	$(B)/softfloat_test_full
+
+# The same arithmetic as built for the 68k (-O3, bfffo, 68060-safe code), run under volamos on vectors from the host.
+test-softfloat-68k: test/softfloat_golden.c
+	@mkdir -p $(B)
+	$(CC) -O2 -o $(B)/softfloat_golden test/softfloat_golden.c -lm
+	$(B)/softfloat_golden $(B)/softfloat.vec 300000
+	$(MAKE) -f Makefile.amiga build/amiga/softfloat_68k
+	volamos -V WORK:$(CURDIR)/build --cpu 68020 --stack 64K $(B:host=amiga)/softfloat_68k WORK:host/softfloat.vec
 
 test-lockmgr: $(B)/lockmgr_test
 	$(B)/lockmgr_test

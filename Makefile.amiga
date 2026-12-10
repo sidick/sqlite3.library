@@ -25,6 +25,7 @@ $(B)/%.o: src/%.c src/*.h
 
 # The arithmetic is the hot path of any REAL-heavy statement: -O3 costs 8 KB and saves about a third of the time.
 $(B)/softfloat.o: src/softfloat.c
+	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -O3 -c -o $@ $<
 
 # The shell is SQLite's own shell.c, built with the same options, main renamed.
@@ -38,17 +39,17 @@ $(B)/compat.o: shell/compat.c
 	$(CC) $(CFLAGS) -c -o $@ shell/compat.c
 
 $(B)/sqlite3: $(OBJS) $(B)/shell.o $(B)/shell_main.o $(B)/compat.o
-	$(CC) $(CPU) -o $@ $^ -lm
+	$(CC) $(CPU) -o $@ $^ -lm        # shell.c calls strtod and atof: the system math library stays for the shell
 	$(SIZE) $@
 
 $(B)/amiga_test: test/amiga_test.c $(OBJS) src/*.h
-	$(CC) $(CFLAGS) -o $@ test/amiga_test.c $(OBJS) -lm
+	$(CC) $(CFLAGS) -o $@ test/amiga_test.c $(OBJS)
 
 $(B)/launcher: test/launcher.c
 	$(CC) $(CFLAGS) -o $@ test/launcher.c
 
 $(B)/exit_test: test/exit_test.c $(OBJS) src/*.h
-	$(CC) $(CFLAGS) -o $@ test/exit_test.c $(OBJS) -lm
+	$(CC) $(CFLAGS) -o $@ test/exit_test.c $(OBJS)
 
 # sqllogictest runner for the Amiga (corpus: tools/fetch-slt.sh). Same runner source as the host build.
 SLTSRC = third_party/sqllogictest/src
@@ -59,7 +60,7 @@ $(B)/md5.o: $(SLTSRC)/md5.c
 $(B)/slt_main.o: test/slt_main.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(B)/slt: $(B)/slt-renamed.o $(B)/md5.o $(B)/slt_main.o $(OBJS)
-	$(CC) $(CPU) -o $@ $^ -lm
+	$(CC) $(CPU) -o $@ $^
 
 clean:
 	rm -rf build/amiga
@@ -88,8 +89,12 @@ $(B)/sqlite3.library: $(LIBOBJS)
 	$(SIZE) $@
 
 # The boundary client (test/abi_client.c) against the library, through the generated header.
-$(B)/abi_client: test/abi_client.c src/softfloat.c $(GEN)/sqlite3.h
-	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c src/softfloat.c
+$(B)/abi_client: test/abi_client.c $(B)/softfloat.o $(GEN)/sqlite3.h
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c $(B)/softfloat.o
 
-$(B)/lib_dead: test/lib_dead.c src/softfloat.c $(GEN)/sqlite3.h
-	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_dead.c src/softfloat.c
+$(B)/lib_dead: test/lib_dead.c $(GEN)/sqlite3.h
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/lib_dead.c
+
+# The shipped soft-float object on the 68k, against vectors the host's hardware made (make test-softfloat-68k in Makefile).
+$(B)/softfloat_68k: test/softfloat_68k.c $(B)/softfloat.o
+	$(CC) -Os $(CPU) -Wall -o $@ test/softfloat_68k.c $(B)/softfloat.o

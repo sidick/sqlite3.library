@@ -5,9 +5,8 @@
 : ${WORK:?directory where research/phase0/fs-matrix.sh built fs.toml, fs.hdf and ffs.adf}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 cd "$HERE" && make -f Makefile.amiga build/amiga/amiga_test build/amiga/launcher > /dev/null || exit 1
-: ${MATHLIB:=$HOME/amiga/wb314/full/Libs/mathieeedoubbas.library}   # a real one; see test/launcher.c
 RUN=$WORK/testrun; mkdir -p $RUN; rm -f $RUN/*.log
-mkdir -p $RUN/libs && cp $MATHLIB $RUN/libs/ && cp build/amiga/amiga_test build/amiga/launcher $RUN/ && cp build/fixture/hotfix.* $RUN/ 2>/dev/null
+mkdir -p $RUN/libs && cp build/amiga/amiga_test build/amiga/launcher $RUN/ && cp build/fixture/hotfix.* $RUN/ 2>/dev/null
 fail=0
 for vol in ${VOLS:-RAM: DF1: FFS0: PFS0: SFS0:}; do
   n=$(echo $vol | tr -d ':' | tr A-Z a-z)
