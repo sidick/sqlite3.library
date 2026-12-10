@@ -29,8 +29,8 @@
 # Results counted as the file system's, not failures: that loss on a liar, and an FFS volume its
 # validator cannot repair after the cut (the verdict underneath is shown with it), when the checker
 # finished (it turns off requesters, so a volume it cannot write to fails rather than blocks). A
-# machine that stops before the cut, or while checking, fails the run; after the cut the disk is
-# gone, so what the guest does then is noted and the machine is reset and checked as usual. So the cut runs
+# machine that stops (the emulated clock no longer moves) fails the run; if the writer's stops
+# after the cut, the machine is still reset and checked, so the database's result is shown too. So the cut runs
 # cannot see a flush that was sent but lost; that SQLite asks for it is checked on the host
 # (test_dir_sync in test/vfs_test.c); the control run catches a journal flush that cannot be sent or
 # is refused, not one that is skipped.
@@ -61,17 +61,18 @@ stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
 # a screenshot of the machine as it is, if the emulator is still running; "see ..." words for a verdict
 shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/end.png\"}" > /dev/null 2>> $R/err.txt; }
 # runto T: run the machine to T emulated seconds. Stops on the way (the program's load) end a
-# run_until early, so it is asked again. False if the machine would not get there, with STOPPED
-# saying why and where. copperline-ctl prints each message as one line of JSON; the reply is the
+# run_until early, so it is asked again, as long as the clock moves. False if the machine would not
+# get there, with STOPPED saying why and where. copperline-ctl prints each message as one line of JSON; the reply is the
 # one with "result".
 runto(){
-  k=0; now=
-  while [ $k -lt 10 ]; do
+  k=0; now=; prev=
+  while [ $k -lt 3 ]; do                         # three calls in a row that do not move the clock
     r=$(ctl run_until "{\"seconds\":$1}" | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
     [ -n "$r" ] && now=$r
     [ -n "$now" ] && awk -v a="$now" -v b=$1 'BEGIN { exit !(a + 0 >= b - 0.05) }' && return 0
     kill -0 $pid 2>/dev/null || { STOPPED="the emulator exited, at ${now:-?} seconds"; return 1; }
-    k=$((k+1))
+    if [ -n "$now" ] && [ "$now" != "$prev" ]; then k=0; else k=$((k+1)); fi
+    prev=$now
   done
   if [ -n "$now" ]; then STOPPED="the guest halted at $now seconds"
   else STOPPED="no reply from the emulator that gave a time"; fi
@@ -124,12 +125,13 @@ for fs in $FS; do
     done
     [ -z "$halted" ] && { t=$((t+3)); runto $t || halted=$STOPPED; }   # a little longer
     ctl disk.fault.stats "{\"target\":$IDE}" > $R/stats.json 2>&1
+    alive=; kill -0 $pid 2>/dev/null && alive=1
     if grep -q '"cut": *true' $R/stats.json; then cut=yes
-    elif ! kill -0 $pid 2>/dev/null; then cut=unknown; fi
-    # After the cut the disk is gone and the guest may well stop; that says nothing about the
-    # database, so if the emulator is still there it is reset and the checker runs.
-    if [ -n "$halted" ] && [ $cut = yes ] && kill -0 $pid 2>/dev/null; then after=$halted; halted=; fi
+    elif [ $cut = no ] && [ -z "$alive" ]; then cut=unknown; fi
     [ -n "$halted" ] && shot
+    # A stop after the cut fails the run (it may be the library crashing on the failed writes), but
+    # if the emulator is still there the machine is reset and checked, for the database's result.
+    if [ -n "$halted" ] && [ $cut = yes ] && [ -n "$alive" ]; then after=$halted; halted=; fi
     if [ -z "$halted" ]; then                            # the power comes back, and the checker runs
       ctl disk.fault.clear "{\"target\":$IDE}" > /dev/null
       ctl machine.reset '{"kind":"cold"}' > /dev/null
@@ -169,10 +171,10 @@ for fs in $FS; do
     err=$(grep '^error:' $R/check.log 2>/dev/null); [ -n "$err" ] && verdict="$verdict; $err"
     if grep -q '^volume: validating' $R/check.log 2>/dev/null; then
       # FFS could not repair its volume: the file system's, if the checker finished
-      if [ $cut = yes ] && [ -n "$line" ]; then verdict="fs: volume not validated (underneath: $verdict)"
+      if [ $cut = yes ] && [ -n "$line" ] && [ -z "$chalted$after" ]; then verdict="fs: volume not validated (underneath: $verdict)"
       else verdict="$verdict; volume not validated"; fi
     fi
-    [ -n "$after" ] && verdict="$verdict (the guest stopped after the cut: $after)"
+    [ -n "$after" ] && verdict="WRITER'S MACHINE STOPPED after the cut: $after (a crash, the library's or the file system's; see $(seeing)); $verdict"
     [ -n "$BADLEVEL" ] && verdict="$BADLEVEL; $verdict"   # last, so nothing relabels it; SYNC is checked above
     printf '%-5s %-5s cut after %4d writes: last committed %4s; %s => %s\n' $SYNC $fs $n "${committed:--}" "${line#check: }" "$verdict"
     count "$verdict"
