@@ -116,10 +116,11 @@ static Recover *gRecover;
 
 static void queueRecover(sqlite3_filename path)
 {
-  Recover *r = (Recover *)sqlite3_malloc(sizeof(*r));
-  sqlite3_mutex *m = listMutex();
   const char *z = sqlite3_filename_journal(path);   /* the name SQLite gave it */
-  if( !z || !z[0] || !r ){ sqlite3_free(r); return; }        /* then the next connection to read it recovers it */
+  sqlite3_mutex *m = listMutex();
+  Recover *r;
+  if( !z || !z[0] ) return;                         /* not expected; then the next reader recovers it */
+  if( !(r = (Recover *)sqlite3_malloc(sizeof(*r))) ) return;
   r->path = sqlite3_mprintf("%s", path);
   r->journal = sqlite3_mprintf("%s", z);
   if( !r->path || !r->journal ){ sqlite3_free(r->path); sqlite3_free(r->journal); sqlite3_free(r); return; }
