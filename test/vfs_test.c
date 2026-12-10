@@ -400,8 +400,8 @@ static void test_failed_write(void){
 
 /* With synchronous=EXTRA the journal's deletion, which commits a transaction, is to be made durable
 ** (os_sync_dir); with FULL it is not. The crash test cannot see whether the VFS asks for it
-** (docs/durability.md), so that is checked here. On AmigaOS a failed directory lock fails the commit, so
-** the crash test's runs show the flush is sent (docs/durability.md). */
+** (docs/durability.md), so that is checked here. On AmigaOS a failed directory lock fails the commit, and
+** the crash test fails a run whose commits failed before the cut (docs/durability.md). */
 extern int os_test_dir_syncs;
 static void test_dir_sync(void){
   sqlite3 *db = openDb("dirsync.db", RW);

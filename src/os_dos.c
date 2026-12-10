@@ -136,9 +136,12 @@ void os_ident_free(OsIdent *p){
 ** FFS's from V43, is kept. The decision goes by dos.library's version, so an FFS 43 or later loaded from
 ** disk on a 3.1 ROM is still taken as FFS 40: its replies are ignored, the safe side. On dos.library 40
 ** the disk type says which file system it is: DOS\0 to DOS\7 are the ROM's OFS and FFS. A handler that
-** does not know the packet is not believed, for good. Any other failure to answer, no disk, or an
+** does not know the packet is not believed, for good. Any other failure to answer, no disk, a busy,
 ** unreadable or non-DOS one (FFS reports those too) says nothing yet: not believed this time, asked
 ** again next time. */
+#ifndef ID_BUSY
+#define ID_BUSY 0x42555359L                    /* 'BUSY', from later NDKs */
+#endif
 static int flush_reply_kept(struct MsgPort *port){
   struct InfoData *id;
   ULONG type = 0;
@@ -151,7 +154,7 @@ static int flush_reply_kept(struct MsgPort *port){
   FreeVec(id);
   if( !ok && err == ERROR_ACTION_NOT_KNOWN ) return 0;
   if( type == 0 || type == (ULONG)ID_NO_DISK_PRESENT || type == ID_UNREADABLE_DISK
-      || type == ID_NOT_REALLY_DOS || type == ID_KICKSTART_DISK ) return -1;
+      || type == ID_NOT_REALLY_DOS || type == ID_KICKSTART_DISK || type == ID_BUSY ) return -1;
   return (type & 0xFFFFFF00) != ID_DOS_DISK;
 }
 

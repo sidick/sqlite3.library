@@ -11,8 +11,10 @@
 #   LIARS    partitions whose file system can report a flush done when the disk failed under it
 #            (default: all three; see docs/durability.md): there the commit in flight at the cut may be
 #            lost after SQLite reported it, and that is counted as the file system's, not a failure.
-#            So this test cannot see the library failing to flush the journal's deletion; that SQLite
-#            asks for it is checked on the host (test_dir_sync in test/vfs_test.c).
+#            So this test cannot see a flush that was sent but lost. It does see one that cannot be
+#            sent: that fails the commit, and a run fails if its setup did not commit, or if a cut
+#            late enough for commits (WRITES_PER_COMMIT) found none. That SQLite asks for the flush is
+#            checked on the host (test_dir_sync in test/vfs_test.c).
 # A run passes if the database opens, passes integrity_check, its counter equals its rows, and every
 # transaction the writer was told was committed is there; it counts as the file system's (not a
 # failure) if FFS cannot validate its volume after the cut, or a liar lost the last commit. The machine is the one fs.toml describes (Kickstart 3.1
@@ -73,6 +75,11 @@ for fs in $FS; do
       else if (last<c) print "fs: lost the commit in flight (its flush said done)";
       else print "ok" }')
     [ -n "$line" ] || verdict="NO CHECK"
+    # the writer's own commits must work until the cut: a failing journal flush (os_sync_dir) fails them
+    setup=$(sed -n 's/^setup \([0-9-]*\).*/\1/p' $R/write.log 2>/dev/null)
+    if grep -q '^setup' $R/write.log 2>/dev/null && [ "$setup" != 0 ]; then verdict="SETUP FAILED ($setup)"
+    elif [ $n -ge $((2 * ${WRITES_PER_COMMIT:-40})) ] && [ -z "$committed" ]; then verdict="NOTHING COMMITTED before the cut"
+    fi
     grep -q '^volume: validating' $R/check.log 2>/dev/null && verdict="fs: volume not validated"
     err=$(grep '^error:' $R/check.log 2>/dev/null); [ -n "$err" ] && verdict="$verdict; $err"
     printf '%-5s %-5s cut after %4d writes (cut: %s): last committed %4s; %s => %s\n' $SYNC $fs $n $cut "${committed:--}" "${line#check: }" "$verdict"
