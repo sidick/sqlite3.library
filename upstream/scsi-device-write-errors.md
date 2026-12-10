@@ -56,7 +56,8 @@ drive's counts next to it:
     REQ=write ACTION=cut upstream/run-devprobe.sh                  # a power cut instead
     REQ=read OP=read upstream/run-devprobe.sh                      # reads fail instead
     REQ=query ROM=.../amiga-os-320-a1200.rom upstream/run-devprobe.sh     # 3.2; also with scsiwrite,
-                                                                   # read OP=read, write ACTION=cut
+                                                                   # write64, nsdwrite64, read OP=read,
+                                                                   # write ACTION=cut
     MACHINE=A3000 REQ=scsiwrite upstream/run-devprobe.sh           # A3000 SCSI (its 3.1 ROM by default)
 
 Copperline reports a failed IDE write as ATA does: after the last data word, the status register has
