@@ -62,6 +62,30 @@ then on every request fails. The flush still returned DOSTRUE:
 `PFS-III Error Requester: Read 1 Error 4294967293 on block 22830 + 2` with Retry and Cancel. The
 handler, and everything waiting on it, waits for someone to answer.
 
+## Still present in 26.0 beta
+
+`$VER: Professional-File-System-III 26.0 beta PFS3AIO-VERSION (10.12.2026)`, SHA-256
+`62919d5feee1be108fff5876a3aff36c7618c7b6778787313bb24d3a6bb021e2`, from `pfs3aio_26_beta.lha`. Its
+notes say a failed write now keeps the cached data and a failed root block write is checked, but the flush
+still reports success. Same disk layout and runs as above:
+
+    MODE=error  t=3.06 errored:2 flushes:30 writes:32 | 3 write 2048 (0) flushing
+                t=3.07 errored:2 flushes:30 writes:32 | 3 write 2048 (0) flushing flush -1 (0)
+                t=3.08 errored:2 flushes:30 writes:32 | ... flush -1 (0) close -1 (0)
+    MODE=cut    t=3.06 cut:true  flushes:30 writes:31 | 3 write 2048 (0) flushing
+                t=3.07 cut:true  flushes:30 writes:31 | 3 write 2048 (0) flushing flush -1 (0)
+
+With writes failing, the next `Open` again never returns, and the screen shows
+
+    PFS-III Error Requester
+    Device PFS0:
+    ALERT:
+    Wrong index block id 00000000, expected 00004D49, block 104, ...
+
+(19.2 read `00004442` at block 758; 26.0 reads zeros at block 104, perhaps an index block whose write
+failed.) The rest of `research/phase0/fs-matrix.sh` gives the same results as 19.2 on PFS0, apart from the
+free block count.
+
 ## What was expected
 
 - The flush should have failed, with an `IoErr()` such as the device error. Its writes failed, so
@@ -80,7 +104,7 @@ consistent; only that last transaction was lost.
 
 ## Before filing
 
-- Check the latest pfs3aio (github.com/tonioni/pfs3aio) for a later fix. Read how `ACTION_FLUSH`
+- 26.0 beta still has it (above). Check later versions too. Read how `ACTION_FLUSH`
   (`UpdateDisk` and the cache write-back) handles an error from the device.
 - The error in the requester, from the power-cut run, is 4294967293, which is -3, exec's
   `IOERR_NOCMD` ("command not supported"). In both runs the emulator fails the request as "not
