@@ -113,7 +113,7 @@ static struct Library *LibInit(struct Library *base __asm("d0"), BPTR seg __asm(
 
 /* The first Open does the rest, in the caller's own process: it needs dos.library, and the
 ** process that loads a library from disk is not one to do much in. */
-static void reapDead(void);
+static void reapDead(int atOpen);
 static void reapHook(void);
 static void reapThunk(void *st);
 static int startupBody(void);
@@ -153,7 +153,7 @@ static struct Library *LibOpen(struct Library *base __asm("a6"))
   m->lib.lib_OpenCnt++;                       /* keeps it from being expunged while we work */
   m->lib.lib_Flags &= ~LIBF_DELEXP;
   Permit();
-  reapDead();                                 /* openers that died since: their locks go now (no lock held) */
+  reapDead(1);                                /* openers that died since: their locks go now (no lock held) */
   ObtainSemaphore(&gLock);
   o = (struct Opener *)MakeLibrary((APTR)amilib_vectors, 0, 0, sizeof(struct Opener), 0);
   if( o ){
@@ -255,15 +255,17 @@ static void shutdownThunk(void *unused){ amivfs_close_all(); sqlite3_shutdown();
 
 /* A program that is killed closes nothing and never calls CloseLibrary. Find openers whose task
 ** has gone, abandon their connections (releasing their locks, calling none of their code) and drop their
-** bases. Then roll back from its journal any write one left open (amilib_recover); one that cannot be yet
-** is tried again at the next pass. A write under journal_mode=OFF cannot be undone (docs/locking.md).
-** Called when a lock is refused and at every Open, with no library lock held. */
-static void reapDead(void)
+** bases. Then roll back from its journal any write one left open (amilib_recover). One that cannot be yet
+** is tried again at a later Open, not at a refused lock: those come many to the second while a program
+** waits, and one comes from recovery's own connection. A write under journal_mode=OFF cannot be undone
+** (docs/locking.md). Called when a lock is refused and at every Open, with no library lock held. */
+static void reapDead(int atOpen)
 {
   struct Opener *dead = 0, **pp, *o;
+  int found = 0;
   ObtainSemaphore(&gLock);
   for(pp=&gOpeners; (o = *pp)!=0; ){
-    if( !openerAlive(o) ){ *pp = o->next; o->next = dead; dead = o; }
+    if( !openerAlive(o) ){ *pp = o->next; o->next = dead; dead = o; found = 1; }
     else pp = &o->next;
   }
   ReleaseSemaphore(&gLock);
@@ -276,10 +278,10 @@ static void reapDead(void)
     ** has just counted itself (Open), and an opener is only counted down by being found in the list. */
     Forbid(); m->lib.lib_OpenCnt--; Permit();
   }
-  if( amilib_recover_pending() ) amilib_run(recoverThunk, 0);   /* after the pass, and again at each later one */
+  if( (found || atOpen) && amilib_recover_pending() ) amilib_run(recoverThunk, 0);   /* after the whole pass */
 }
 
-static void reapHook(void){ reapDead(); }
+static void reapHook(void){ reapDead(0); }
 
 static BPTR LibClose(struct Library *base __asm("a6"))
 {
