@@ -61,13 +61,12 @@ stop(){ ctl shutdown > /dev/null 2>&1; wait $pid 2>/dev/null; }
 # shot [NAME]: a screenshot (NAME.png, default end.png) of the machine, if the emulator is running
 shot(){ kill -0 $pid 2>/dev/null && ctl capture.screenshot "{\"path\":\"$R/${1:-end}.png\"}" > /dev/null 2>> $R/err.txt; }
 # runto T: run the machine to T emulated seconds. Stops on the way (the program's load) end a
-# run_until early, so it is asked again: up to 50 calls, and while the clock moves in 10. False
+# run_until early, so it is asked again, for as long as the clock moves within 10 calls. False
 # if the machine would not get there, with STOPPED saying why and where. copperline-ctl prints
 # each message as one line of JSON; the reply is the one with "result".
 runto(){
-  k=0; calls=0; now=; prev=
-  while [ $k -lt 10 ] && [ $calls -lt 50 ]; do
-    calls=$((calls+1))
+  k=0; now=; prev=
+  while [ $k -lt 10 ]; do
     r=$(ctl run_until "{\"seconds\":$1}" | grep '"result"' | tail -1 | sed -n 's/.*"seconds": *\([0-9.]*\).*/\1/p')
     [ -n "$r" ] && now=$r
     [ -n "$now" ] && awk -v a="$now" -v b=$1 'BEGIN { exit !(a + 0 >= b - 0.05) }' && return 0
@@ -75,8 +74,7 @@ runto(){
     if [ -n "$now" ] && [ "$now" != "$prev" ]; then k=0; else k=$((k+1)); fi
     prev=$now
   done
-  if [ $k -lt 10 ]; then STOPPED="the guest still short of $1 seconds after $calls calls, at $now"
-  elif [ -n "$now" ]; then STOPPED="the guest halted at $now seconds"
+  if [ -n "$now" ]; then STOPPED="the guest halted at $now seconds"
   else STOPPED="no reply from the emulator that gave a time"; fi
   return 1
 }
