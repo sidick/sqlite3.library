@@ -46,11 +46,12 @@
 # The cut runs cannot see a flush that was sent but lost; that SQLite asks for it is checked on the host
 # (test_dir_sync in test/vfs_test.c); the control run catches a journal flush that cannot be sent or
 # is refused, not one that is skipped.
-: ${WORK:?directory with fs.toml and fs.hdf from research/phase0/fs-matrix.sh}
+: ${WORK:?directory with fs-base.toml and fs.hdf from research/phase0/fs-matrix.sh}
 WORK=$(CDPATH= cd -- "$WORK" > /dev/null && pwd -P) || exit 1   # absolute: the script changes directory
 case $WORK in *[!A-Za-z0-9/._+,:@=-]*) echo "WORK=$WORK: letters, digits and / . _ + , : @ = - only"; exit 1;; esac
-[ -f "$WORK/fs-base.toml" ] || { echo "$WORK/fs-base.toml: missing (run research/phase0/fs-matrix.sh)"; exit 1; }
+[ -f "$WORK/fs-base.toml" ] && [ -f "$WORK/fs.hdf" ] || { echo "$WORK: no fs-base.toml or fs.hdf (run research/phase0/fs-matrix.sh)"; exit 1; }
 : ${FS:=FFS0 PFS0 SFS0} ${SYNC:=EXTRA} ${TARGET:=copperhf}
+for fs in $FS; do case $fs in *[!A-Za-z0-9]*) echo "FS=$FS: partition names, letters and digits only"; exit 1;; esac; done
 TARGET=$(echo "$TARGET" | tr A-Z a-z)
 case $TARGET in
   ide)      : ${LIARS=FFS0 PFS0 SFS0};;
@@ -72,10 +73,10 @@ boot(){
   R=$WORK/crash/$TARGET-$SYNC-$2-$1; rm -rf $R; mkdir -p $R/libs
   cp build/amiga/sqlite3.library $R/libs/ && cp build/amiga/crash_test build/amiga/launcher $R/ && cp $WORK/fs.hdf $R/fs.hdf || exit 1
   case $TARGET in                                      # the machine, and the disk on TARGET
-    copperhf) disk="[copperhf]\nunit0";;
-    *)        disk="[ide]\nmaster";;
+    copperhf) table=copperhf; key=unit0;;
+    *)        table=ide; key=master;;
   esac
-  { cat $WORK/fs-base.toml; printf "$disk = \"%s\"\n" "$R/fs.hdf"; } > $R/fs.toml
+  { cat $WORK/fs-base.toml; printf '[%s]\n%s = "%s"\n' $table $key "$R/fs.hdf"; } > $R/fs.toml
   copperline --config $R/fs.toml --noaudio --run $R/launcher --run-args "RunProg:crash_test $2:crash.db $SYNC" --run-stack 4096 \
     --control 127.0.0.1:0 --control-info $R/ccp.json 2>> $R/err.txt &
   pid=$!; DEADLINE=$(( $(date +%s) + LIMIT ))

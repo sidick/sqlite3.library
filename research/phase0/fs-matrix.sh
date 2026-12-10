@@ -8,8 +8,10 @@
 #   PFS3, SFS  handler binaries (pfs3aio, and SmartFilesystem from AmigaOS3.x/L)
 : ${WORK:?work directory} ${FORMAT:=$HOME/amiga/wb314/full/System/Format} ${PFS3:?pfs3aio binary} ${SFS:?SmartFilesystem 68k binary}
 : ${ROM:=$HOME/src/volamos/assets/amiga-os-310-a1200.rom} ${TOOLCHAIN:=/opt/m68k-amigaos-gcc-16.2}
-HERE=$(cd "$(dirname "$0")" && pwd); mkdir -p "$WORK/run"; cd "$WORK" || exit 1
-rm -f run/*.log fs.hdf ffs.adf
+HERE=$(cd "$(dirname "$0")" && pwd); mkdir -p "$WORK/run" || exit 1
+WORK=$(CDPATH= cd -- "$WORK" > /dev/null && pwd -P) && cd "$WORK" || exit 1   # absolute: it goes into fs.toml
+case $WORK$ROM in *[\"\\]*) echo "WORK and ROM: no quote or backslash (they go into TOML strings)"; exit 1;; esac
+rm -f run/*.log fs.hdf ffs.adf fs-base.toml fs.toml
 $TOOLCHAIN/bin/m68k-amigaos-gcc -Os -m68020-60 -noixemul -o run/fsprobe "$HERE/fsprobe.c" || exit 1
 cp "$FORMAT" run/Format; printf '\n\n\n\n\n\n' > run/yes.txt
 # SFS needs a bigger RDB area than the default for both handlers to fit
@@ -18,8 +20,8 @@ rdbtool fs.hdf create size=32Mi + init rdb_cyls=12 + add size=33% name=FFS0 dost
   + fsadd "$PFS3" dostype=0x50465303 version=3.1 + fsadd "$SFS" dostype=0x53465300 version=1.279 > /dev/null || exit 1
 xdftool fs.hdf open part=FFS0 + format FFS0 ffs+intl > /dev/null || exit 1
 xdftool ffs.adf create + format FLOPPYFFS ffs > /dev/null || exit 1
-# fs-base.toml is the machine without a disk (tools/test-crash-on-amigaos.sh adds its own); fs.toml
-# adds the IDE one
+# fs-base.toml is the machine without its disks (tools/test-crash-on-amigaos.sh adds its own hard
+# disk); fs.toml adds the floppy and the IDE disk
 cat > fs-base.toml <<EOT
 rom = "$ROM"
 [machine]
@@ -29,11 +31,8 @@ fast = "8M"
 [floppy]
 drives = 2
 speed = 0
-[floppy.df1]
-path = "$WORK/ffs.adf"
-write_protected = false
 EOT
-{ cat fs-base.toml; printf '[ide]\nmaster = "%s"\n' "$WORK/fs.hdf"; } > fs.toml
+{ cat fs-base.toml; printf '[floppy.df1]\npath = "%s"\nwrite_protected = false\n[ide]\nmaster = "%s"\n' "$WORK/ffs.adf" "$WORK/fs.hdf"; } > fs.toml
 probe() { n=$1; shift   # Copperline's exit status 4 means the program never returned (e.g. a requester)
   copperline --config fs.toml --noaudio --run run/fsprobe --run-args "$* RunProg:$n.log" --exit-on-return \
     --screenshot-after 300 "$WORK/end-$n.png" > /dev/null 2> "cl-$n.err"; echo "$n: exit $?"; }
