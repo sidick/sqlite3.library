@@ -129,6 +129,7 @@ GENOUT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/lib_entries.c $(GEN)/lib_ent
 gen: $(GEN)/.stamp
 $(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py interface/defined.txt \
   $(if $(filter-out $(wildcard $(GENOUT)),$(GENOUT)),FORCE)
+	@rm -f $@          # first: a run that is interrupted leaves no stamp, and the next one starts again
 	$(GENIF) --out $(GEN)
 	@touch $@
 
@@ -202,6 +203,7 @@ SFDCFORCE = FORCE
 endif
 gen-sfdc: $(GEN)/.sfdc-stamp
 $(GEN)/.sfdc-stamp: $(GEN)/.stamp $(SFDCBIN) $(SFDCFORCE)
+	@rm -f $@          # first, as for gen's stamp
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/proto $(GEN)/lvo
 	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
