@@ -46,6 +46,7 @@ $(B)/lockmgr_test: test/lockmgr_test.c src/lockmgr.c src/lockmgr.h
 
 # SQLite itself is compiled once; it only changes with the pinned version or the options header
 $(B)/sqlite3.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h
+	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -w -c -o $@ $(SQLITE)/sqlite3.c
 
 $(B)/vfs_test: test/vfs_test.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o src/*.h
@@ -122,8 +123,8 @@ GENIF   = python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interfac
 VFSOBJS = test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c
 
 .PHONY: test-abi check-interface
-# What the generator writes. One that is missing makes it run again (by existence, not time: touching one
-# should not regenerate everything).
+# What the generator writes. One that is missing makes it run again (by existence, not time). The generator
+# writes a file only when its content changes, so after a run that changed nothing the files keep their times.
 GENOUT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/lib_entries.c $(GEN)/lib_entries.h $(GEN)/lib_table.inc \
          $(GEN)/inline/sqlite3_fp.h $(GEN)/host_calls.h
 gen: $(GEN)/.stamp
@@ -132,6 +133,8 @@ $(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt 
 	@rm -f $@          # first: a run that is interrupted leaves no stamp, and the next one starts again
 	$(GENIF) --out $(GEN)
 	@touch $@
+$(GENOUT): $(GEN)/.stamp
+	@:                 # a recipe, so that make looks at their times again after genif has run
 
 $(B)/abi_ref: test/abi_client.c test/abi_host_init.c $(B)/sqlite3.o $(VFSOBJS) src/*.h
 	$(CC) $(CFLAGS) -o $@ test/abi_client.c test/abi_host_init.c $(VFSOBJS) $(B)/sqlite3.o -lpthread
@@ -195,14 +198,15 @@ SFDCVBCC = $(SFDCBIN) -q --target=m68kvbcc-unknown-amigaos
 SFDCOUT = $(GEN)/inline/sqlite3.h $(GEN)/clib/sqlite3_protos.h $(GEN)/proto/sqlite3.h $(GEN)/lvo/sqlite3_lib.i \
           $(GEN)/inline/sqlite3_vbcc.h
 .PHONY: gen gen-sfdc test-abi-68k
-# The client headers sfdc makes from the SFD, remade when gen has remade the SFD, when one is missing, when
+# The client headers sfdc makes from the SFD. The stamp is the one thing that says "the headers a client
+# includes have changed": it is remade when anything gen makes has changed, when an sfdc output is missing, when
 # sfdc is newer, or when the sfdc commands are others (the stamp holds them).
 SFDCFORCE = $(if $(filter-out $(wildcard $(SFDCOUT)),$(SFDCOUT)),FORCE)
 ifneq ($(shell cat $(GEN)/.sfdc-stamp 2>/dev/null),$(strip $(SFDC) / $(SFDCVBCC)))
 SFDCFORCE = FORCE
 endif
 gen-sfdc: $(GEN)/.sfdc-stamp
-$(GEN)/.sfdc-stamp: $(GEN)/.stamp $(SFDCBIN) $(SFDCFORCE)
+$(GEN)/.sfdc-stamp: $(GENOUT) $(SFDCBIN) $(SFDCFORCE)
 	@rm -f $@          # first, as for gen's stamp
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/proto $(GEN)/lvo
 	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h $(GEN)/sqlite3.sfd
