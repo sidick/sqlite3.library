@@ -185,13 +185,16 @@ update-interface: gen
 # client header is compiled for the 68k to prove the inline stubs accept it.
 SFDC = $(TOOLCHAIN)/bin/sfdc --target=m68k-amigaos -q
 .PHONY: gen gen-sfdc test-abi-68k
-gen-sfdc: gen
+# The client headers sfdc makes from the SFD, remade only when gen has remade the SFD.
+gen-sfdc: $(GEN)/.sfdc-stamp
+$(GEN)/.sfdc-stamp: $(GEN)/.stamp
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/proto $(GEN)/lvo
 	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=proto  -o $(GEN)/proto/sqlite3.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i $(GEN)/sqlite3.sfd
 	$(TOOLCHAIN)/bin/sfdc -q --target=m68kvbcc-unknown-amigaos --mode=macros -o $(GEN)/inline/sqlite3_vbcc.h $(GEN)/sqlite3.sfd
+	@touch $@
 
 test-abi-68k: gen gen-sfdc
 	$(TOOLCHAIN)/bin/m68k-amigaos-gcc -noixemul -m68020-60 -msoft-float -Os -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc \

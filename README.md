@@ -3,9 +3,9 @@
 SQLite 3.55.0 as a shared library for AmigaOS 3.x on the 68020 or better.
 
 Every program on the machine shares one copy of SQLite. Programs written for SQLite compile against
-its standard C API, unchanged unless they use one of the few things listed under "Differences". Because every connection goes
-through one library, it can lock databases between connections and between programs in memory, which
-AmigaDOS's whole-file locks cannot do.
+its standard C API, unchanged unless they use one of the few things listed under "Differences".
+Because every connection goes through one library, it can lock databases between connections and
+between programs in memory, which AmigaDOS's whole-file locks cannot do.
 
 The SQLite amalgamation is used exactly as published, unpatched. The Amiga side is a VFS (`src/`) and a
 generated library interface.
@@ -31,8 +31,7 @@ You need:
 
 ```sh
 tools/fetch-sqlite.sh                                # the pinned amalgamation, hash-checked
-make gen-sfdc                                        # build/gen: the client header and the headers it includes
-make -f Makefile.amiga all build/amiga/libsqlite3.a  # library, shells, link library, test programs
+make -f Makefile.amiga all build/amiga/libsqlite3.a  # library, shells, link library, test programs, build/gen
 make test-host                                       # host tests (more run when the 68k tools and volamos are present)
 ```
 
@@ -40,8 +39,8 @@ make test-host                                       # host tests (more run when
 
 ## Using it
 
-Put this repository's `build/gen` on the include path (from `make gen-sfdc`) and include `sqlite3.h`,
-then do one of the following:
+Put this repository's `build/gen` on the include path (made by the build, or alone by `make gen-sfdc`)
+and include `sqlite3.h`, then do one of the following:
 
 - **Link `-lsqlite3`.** The library is opened before `main` and closed at exit.
 - **Open it yourself.** Define `struct Library *SQLite3Base` and call
@@ -87,14 +86,14 @@ Two setups can lose one:
 - **Host tests** (`make test-host`):
   - the lock manager;
   - the local time conversion;
-  - with the 68k toolchain and volamos, the soft-float object built for the 68k, run under volamos;
   - the VFS;
   - the soft-float arithmetic, bit for bit against the host;
+  - with the 68k toolchain and volamos, the same soft-float object built for the 68k, run under volamos;
   - with the 68k toolchain, the interface: a client run through the split entries must match one built
     against upstream's header.
 
   When the 68k toolchain and volamos are present, `make test-host` also runs the volamos tests below
-  (the library test needs vbcc too).
+  (the library, link-library and stack-setting tests need vbcc too; without it only the shell test runs).
   `make test-tsan test-asan` runs the VFS under the sanitizers. `make check-interface` checks the SFD
   against the entry lists.
 - **Under [volamos](https://github.com/sidick/volamos):**
