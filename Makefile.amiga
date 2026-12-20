@@ -24,9 +24,9 @@ $(B)/%.o: src/%.c Makefile.amiga
 	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 # The arithmetic is the hot path of any REAL-heavy statement: -O3 costs 8 KB and saves about a third of the time.
-$(B)/softfloat.o: src/softfloat.c
+$(B)/softfloat.o: src/softfloat.c Makefile.amiga
 	@mkdir -p $(B)
-	$(CC) $(CFLAGS) -O3 -c -o $@ $<
+	$(CC) $(CFLAGS) -O3 -MMD -MP -c -o $@ $<
 
 # The static shell is SQLite's own shell.c with SQLite linked in, built with the same options, main renamed.
 # (The shell that uses sqlite3.library is $(B)/sqlite3, below.)
