@@ -83,9 +83,9 @@ FORCE:
 $(GEN)/lib_entries.c $(GEN)/lib_entries.h $(GEN)/lib_table.inc $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd \
   $(GEN)/inline/sqlite3.h $(GEN)/inline/sqlite3_vbcc.h $(GEN)/clib/sqlite3_protos.h: $(GENSTAMP)
 
-$(B)/lib_entries.o: $(GEN)/lib_entries.c src/*.h
+$(B)/lib_entries.o: $(GEN)/lib_entries.c $(GENSTAMP) src/*.h
 	$(CC) $(CFLAGS) -I$(GEN) -c -o $@ $<
-$(B)/lib_main.o: src/lib_main.c $(GEN)/lib_table.inc src/*.h
+$(B)/lib_main.o: src/lib_main.c $(GENSTAMP) src/*.h
 	$(CC) $(CFLAGS) -I$(GEN) -c -o $@ $<
 
 $(B)/sqlite3.library: $(LIBOBJS)

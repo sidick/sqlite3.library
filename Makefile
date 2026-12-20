@@ -122,10 +122,15 @@ GENIF   = python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interfac
 VFSOBJS = test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c
 
 .PHONY: test-abi check-interface
+# What the generator writes; one that is missing makes it run again.
+GENOUT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/lib_entries.c $(GEN)/lib_entries.h $(GEN)/lib_table.inc \
+         $(GEN)/inline/sqlite3_fp.h
 gen: $(GEN)/.stamp
-$(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py interface/defined.txt
+$(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py interface/defined.txt $(GENOUT)
 	$(GENIF) --out $(GEN)
 	@touch $@
+$(GENOUT):         # missing: the stamp's rule above makes it
+	@:
 
 $(B)/abi_ref: test/abi_client.c test/abi_host_init.c $(B)/sqlite3.o $(VFSOBJS) src/*.h
 	$(CC) $(CFLAGS) -o $@ test/abi_client.c test/abi_host_init.c $(VFSOBJS) $(B)/sqlite3.o -lpthread
@@ -188,17 +193,21 @@ SFDC    = $(SFDCBIN) --target=m68k-amigaos -q
 SFDCOUT = $(GEN)/inline/sqlite3.h $(GEN)/clib/sqlite3_protos.h $(GEN)/proto/sqlite3.h $(GEN)/lvo/sqlite3_lib.i \
           $(GEN)/inline/sqlite3_vbcc.h
 .PHONY: gen gen-sfdc test-abi-68k
-# The client headers sfdc makes from the SFD, remade when gen has remade the SFD, when one is missing, or
-# when the sfdc used is another (the stamp holds its path) or newer.
+# The client headers sfdc makes from the SFD, remade when gen has remade the SFD, when one is missing, when
+# sfdc is newer, or when the sfdc command is another (the stamp holds it).
+SFDCFORCE =
+ifneq ($(shell cat $(GEN)/.sfdc-stamp 2>/dev/null),$(strip $(SFDC)))
+SFDCFORCE = FORCE
+endif
 gen-sfdc: $(GEN)/.sfdc-stamp
-$(GEN)/.sfdc-stamp: $(GEN)/.stamp $(SFDCBIN) $(SFDCOUT) $(if $(filter $(SFDCBIN),$(shell cat $(GEN)/.sfdc-stamp 2>/dev/null)),,FORCE)
+$(GEN)/.sfdc-stamp: $(GEN)/.stamp $(SFDCBIN) $(SFDCOUT) $(SFDCFORCE)
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/proto $(GEN)/lvo
 	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=proto  -o $(GEN)/proto/sqlite3.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i $(GEN)/sqlite3.sfd
 	$(SFDCBIN) -q --target=m68kvbcc-unknown-amigaos --mode=macros -o $(GEN)/inline/sqlite3_vbcc.h $(GEN)/sqlite3.sfd
-	@echo $(SFDCBIN) > $@
+	@echo '$(strip $(SFDC))' > $@
 $(SFDCOUT):        # missing: the stamp's rule above makes it
 	@:
 
