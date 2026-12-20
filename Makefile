@@ -183,18 +183,24 @@ update-interface: gen
 
 # The compiler-specific files come from the SFD with the toolchain's sfdc. The
 # client header is compiled for the 68k to prove the inline stubs accept it.
-SFDC = $(TOOLCHAIN)/bin/sfdc --target=m68k-amigaos -q
+SFDCBIN = $(TOOLCHAIN)/bin/sfdc
+SFDC    = $(SFDCBIN) --target=m68k-amigaos -q
+SFDCOUT = $(GEN)/inline/sqlite3.h $(GEN)/clib/sqlite3_protos.h $(GEN)/proto/sqlite3.h $(GEN)/lvo/sqlite3_lib.i \
+          $(GEN)/inline/sqlite3_vbcc.h
 .PHONY: gen gen-sfdc test-abi-68k
-# The client headers sfdc makes from the SFD, remade only when gen has remade the SFD.
+# The client headers sfdc makes from the SFD, remade when gen has remade the SFD, when one is missing, or
+# when the sfdc used is another (the stamp holds its path) or newer.
 gen-sfdc: $(GEN)/.sfdc-stamp
-$(GEN)/.sfdc-stamp: $(GEN)/.stamp
+$(GEN)/.sfdc-stamp: $(GEN)/.stamp $(SFDCBIN) $(SFDCOUT) $(if $(filter $(SFDCBIN),$(shell cat $(GEN)/.sfdc-stamp 2>/dev/null)),,FORCE)
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/proto $(GEN)/lvo
 	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=proto  -o $(GEN)/proto/sqlite3.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i $(GEN)/sqlite3.sfd
-	$(TOOLCHAIN)/bin/sfdc -q --target=m68kvbcc-unknown-amigaos --mode=macros -o $(GEN)/inline/sqlite3_vbcc.h $(GEN)/sqlite3.sfd
-	@touch $@
+	$(SFDCBIN) -q --target=m68kvbcc-unknown-amigaos --mode=macros -o $(GEN)/inline/sqlite3_vbcc.h $(GEN)/sqlite3.sfd
+	@echo $(SFDCBIN) > $@
+$(SFDCOUT):        # missing: the stamp's rule above makes it
+	@:
 
 test-abi-68k: gen gen-sfdc
 	$(TOOLCHAIN)/bin/m68k-amigaos-gcc -noixemul -m68020-60 -msoft-float -Os -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc \

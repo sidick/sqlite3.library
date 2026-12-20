@@ -99,6 +99,7 @@ Two setups can lose one:
 - **Under [volamos](https://github.com/sidick/volamos):**
   - the library, called from clients built with gcc and with vbcc;
   - the link library;
+  - the library's stack-size setting;
   - the shell.
 - **Real Kickstart 3.1 in [Copperline](https://github.com/sidick/Copperline)** (`tools/test-*-on-amigaos.sh`):
   - the VFS on RAM:, FFS, PFS3 and SFS;
