@@ -3,7 +3,7 @@
 SQLite 3.55.0 as a shared library for AmigaOS 3.x on the 68020 or better.
 
 Every program on the machine shares one copy of SQLite. Programs written for SQLite compile against
-its standard C API, with the few differences listed under "Using it". Because every connection goes
+its standard C API, unchanged unless they use one of the few things listed under "Differences". Because every connection goes
 through one library, it can lock databases between connections and between programs in memory, which
 AmigaDOS's whole-file locks cannot do.
 
@@ -18,7 +18,7 @@ generated library interface.
 | `build/amiga/sqlite3` | SQLite's own shell, unchanged, using the library: about a third the size of the static one. |
 | `build/amiga/sqlite3-static` | The same shell with SQLite linked in. |
 | `build/amiga/libsqlite3.a` | A link library: opens `sqlite3.library` at start-up, so a program needs no `OpenLibrary()` of its own. |
-| `build/gen/` | The client header `sqlite3.h`, and from `make gen-sfdc` the `inline/` (gcc and vbcc), `proto/`, `clib/` and `lvo/` headers it needs. |
+| `build/gen/` | The client header `sqlite3.h` and the `inline/` headers it includes (gcc and vbcc), with `proto/`, `clib/` and `lvo/`. |
 | `interface/sqlite3.sfd` | The library's interface. Other compilers' stubs and pragmas can be made from it with `sfdc`. |
 
 ## Building
@@ -31,8 +31,8 @@ You need:
 
 ```sh
 tools/fetch-sqlite.sh                                # the pinned amalgamation, hash-checked
+make gen-sfdc                                        # build/gen: the client header and the headers it includes
 make -f Makefile.amiga all build/amiga/libsqlite3.a  # library, shells, link library, test programs
-make gen-sfdc                                        # the inline headers sqlite3.h includes: needed by every client
 make test-host                                       # host tests (more run when the 68k tools and volamos are present)
 ```
 
@@ -40,8 +40,8 @@ make test-host                                       # host tests (more run when
 
 ## Using it
 
-Run `make gen-sfdc` first, compile with `-Ibuild/gen` and include `sqlite3.h`, then do one of the
-following:
+Put this repository's `build/gen` on the include path (from `make gen-sfdc`) and include `sqlite3.h`,
+then do one of the following:
 
 - **Link `-lsqlite3`.** The library is opened before `main` and closed at exit.
 - **Open it yourself.** Define `struct Library *SQLite3Base` and call
@@ -51,7 +51,9 @@ After that, the SQLite API works as usual. 64-bit and double arguments are split
 inline wrappers in the header, so the same library serves code built with or without FPU instructions,
 and with gcc or vbcc.
 
-There are a few differences from a static SQLite:
+### Differences
+
+These are the differences from a static SQLite:
 
 - **Configuration:** SQLite's global state belongs to the library, so `sqlite3_config` options are
   refused at run time.
@@ -85,12 +87,14 @@ Two setups can lose one:
 - **Host tests** (`make test-host`):
   - the lock manager;
   - the local time conversion;
+  - with the 68k toolchain and volamos, the soft-float object built for the 68k, run under volamos;
   - the VFS;
   - the soft-float arithmetic, bit for bit against the host;
   - with the 68k toolchain, the interface: a client run through the split entries must match one built
     against upstream's header.
 
-  When the 68k toolchain and volamos are present, `make test-host` also runs the volamos tests below.
+  When the 68k toolchain and volamos are present, `make test-host` also runs the volamos tests below
+  (the library test needs vbcc too).
   `make test-tsan test-asan` runs the VFS under the sanitizers. `make check-interface` checks the SFD
   against the entry lists.
 - **Under [volamos](https://github.com/sidick/volamos):**
