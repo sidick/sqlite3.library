@@ -73,7 +73,7 @@ used (`sqlite3_macros.h`), named `SQLITE3_LP...`, and `tools/sfdc-macros.sed` pu
 ## Updating for a new SQLite
 
 For a new minor version, set `LIB_VERSION` in `src/version.h` to it and `LIB_REVISION` to 0; for a patch release, add
-one to `LIB_REVISION` (see "Versions"). The release files name the versions too: `make dist` stops at those that are
+one to `LIB_REVISION` (see "Versions"). Set `LIB_DATE` for every release. The release files name the versions too: `make dist` stops at those that are
 out of date.
 
 `make gen` stops with a list if the header has a function in neither list. `python3 tools/genif.py ... --update`
@@ -113,8 +113,8 @@ The library's version (`LIB_VERSION` in `src/version.h`) is SQLite's minor numbe
 needs SQLite 3.55 or later opens version 55. The build stops if it is not that of the SQLite being compiled.
 
 The revision (`LIB_REVISION`) is the library's own: 0 in the first release on a minor version, and one more in each
-release after it, whether for a fix here or for a patch release of SQLite (3.55.1). The library's ID string has SQLite's
-full version, as `Version LIBS:sqlite3.library FULL` shows.
+release after it, whether for a fix here or for a patch release of SQLite (3.55.1). The library's ID string, and the
+shell's `$VER`, have the release's date (`LIB_DATE`) and SQLite's full version, as `Version LIBS:sqlite3.library FULL` shows.
 
 New entries wait for the next minor version, also those this configuration omits today: with only a new revision, a
 program could not ask for a library that has them.

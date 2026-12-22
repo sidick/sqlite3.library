@@ -49,7 +49,7 @@ $(B)/shell.o: $(SQLITE)/shell.c src/amiga_sqlite_config.h $(SETTINGS)
 $(B)/shell_main.o: shell/shell_main.c src/*.h $(SETTINGS)
 	$(CC) $(CFLAGS) -c -o $@ shell/shell_main.c
 
-$(B)/compat.o: shell/compat.c $(SETTINGS)
+$(B)/compat.o: shell/compat.c src/version.h $(SETTINGS)
 	$(CC) $(CFLAGS) -c -o $@ shell/compat.c
 
 $(B)/sqlite3-static: $(OBJS) $(B)/shell.o $(B)/shell_main.o $(B)/compat.o
@@ -206,6 +206,11 @@ OPENDOCS = README.md release/README.txt interface/autodoc.txt
 ifneq ($(basename $(LIBVER)),$(shell sed -n 's/.*OpenLibrary("sqlite3\.library", \([0-9]*\)).*/\1/p' $(OPENDOCS) | sort -u))
 $(error $(OPENDOCS) do not all open version $(basename $(LIBVER)))
 endif
+# A release has the day's date (an older one is only being rebuilt).
+LIBDATE := $(shell sed -n 's/^\#define LIB_DATE  *"\(.*\)"/\1/p' src/version.h)
+ifneq ($(LIBDATE),$(shell date +%-d.%-m.%Y))
+$(warning LIB_DATE in src/version.h is $(LIBDATE), not today)
+endif
 endif
 DISTHEADERS = inline/sqlite3.h inline/sqlite3_macros.h inline/sqlite3_vbcc.h proto/sqlite3.h clib/sqlite3_protos.h lvo/sqlite3_lib.i
 STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
@@ -248,6 +253,8 @@ run-client = (cd build/dist-test && volamos --cpu 68020 --stack 4096 --libs-dir 
 	  rc=$$?; diff build/dist-test/abi_ref.out build/dist-test/$(1).out && [ $$rc = 0 ] || { echo "dist: $(1) failed (exit $$rc)"; exit 1; }
 test-dist: dist $(if $(wildcard $(TOOLCHAIN)/bin/vc),$(B)/vbcc.config)
 	@rm -rf build/dist-test; mkdir -p build/dist-test; $(LHA) xqw=build/dist-test $(DISTLHA)
+	@for f in 'Libs/sqlite3.library:sqlite3.library' 'C/sqlite3:$$VER: sqlite3'; do \
+	  strings -a $(UNPACKED)/$${f%%:*} | grep -qF "$${f#*:} $(LIBVER) ($(LIBDATE)) SQLite $(SQLITEVER)" || { echo "dist: $${f%%:*} has not the version string of this release"; exit 1; }; done
 	@$(MAKE) -f Makefile test-shell-volamos LIB68K=$(UNPACKED)/Libs/sqlite3.library SHELL68K=$(UNPACKED)/C/sqlite3
 	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -o build/dist-test/link_client test/link_client.c \
 	  -L$(UNPACKED)/Developer/lib -lsqlite3
