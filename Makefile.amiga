@@ -1,6 +1,6 @@
 # Amiga build with the native cross compiler. The host tests are in Makefile.
 include toolchain.mk
-# (override: a CC on the command line of the host Makefile is the host's, and make passes it on)
+# (override: CC and CFLAGS on the command line of the host Makefile are the host's, and make passes them on)
 override CC = $(TOOLCHAIN)/bin/m68k-amigaos-gcc
 SIZE      = $(TOOLCHAIN)/bin/m68k-amigaos-size
 SQLITE    = third_party/sqlite
@@ -13,13 +13,17 @@ TOOLSTAMP = $(B)/.toolchain
 SETTINGS  = Makefile.amiga toolchain.mk $(TOOLSTAMP)
 MAKESTAMP = python3 tools/toolchain-stamp.py '$(TOOLCHAIN)' $(TOOLSTAMP)
 ifneq (,$(wildcard $(CC)))
-$(if $(filter-out clean,$(or $(MAKECMDGOALS),all)),$(if $(filter ok,$(shell $(MAKESTAMP) && echo ok)),,$(error tools/toolchain-stamp.py failed)))
+ifneq (clean,$(MAKECMDGOALS))
+ifneq (ok,$(shell $(MAKESTAMP) && echo ok))
+$(error tools/toolchain-stamp.py failed)
+endif
+endif
 else
 .PHONY: $(TOOLSTAMP)
 endif
 # One library file for every 68020+: soft float, -Os (measured: FPU code gains almost nothing).
 CPU       = -m68020-60 -msoft-float -noixemul
-CFLAGS    = -Os $(CPU) -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -I$(SQLITE)
+override CFLAGS = -Os $(CPU) -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -I$(SQLITE)
 SQLCFLAGS = $(CFLAGS) -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h -w
 
 OBJS = $(B)/sqlite3.o $(B)/softfloat.o $(B)/os_time.o $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o
