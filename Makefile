@@ -126,7 +126,7 @@ VFSOBJS = test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c
 # What the generator writes. One that is missing makes it run again (by existence, not time). The generator
 # writes a file only when its content changes, so after a run that changed nothing the files keep their times.
 GENOUT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/lib_entries.c $(GEN)/lib_entries.h $(GEN)/lib_table.inc \
-         $(GEN)/inline/sqlite3_fp.h $(GEN)/proto/sqlite3.h $(GEN)/not-exported.txt $(GEN)/host_calls.h
+         $(GEN)/inline/sqlite3_macros.h $(GEN)/proto/sqlite3.h $(GEN)/not-exported.txt $(GEN)/host_calls.h
 gen: $(GEN)/.stamp
 $(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py interface/defined.txt \
   $(if $(filter-out $(wildcard $(GENOUT)),$(GENOUT)),FORCE)
@@ -194,8 +194,6 @@ update-interface: gen
 # client header is compiled for the 68k to prove the inline stubs accept it.
 SFDCBIN = $(TOOLCHAIN)/bin/sfdc
 SFDC    = $(SFDCBIN) --target=m68k-amigaos -q
-# The calls use the macros in inline/sqlite3_fp.h, not the toolchain's (tools/genif.py, fp_macros).
-LPNAMES = sed 's/LP\([0-9]\)/SQLITE3_LP\1/'
 SFDCVBCC = $(SFDCBIN) -q --target=m68kvbcc-unknown-amigaos
 SFDCOUT = $(GEN)/inline/sqlite3.h $(GEN)/clib/sqlite3_protos.h $(GEN)/lvo/sqlite3_lib.i \
           $(GEN)/inline/sqlite3_vbcc.h
@@ -204,22 +202,22 @@ SFDCOUT = $(GEN)/inline/sqlite3.h $(GEN)/clib/sqlite3_protos.h $(GEN)/lvo/sqlite
 # includes have changed": it is remade when what gen makes for clients has changed, when an sfdc output is missing, when
 # sfdc is newer, or when the sfdc commands are others (the stamp holds them).
 SFDCFORCE = $(if $(filter-out $(wildcard $(SFDCOUT)),$(SFDCOUT)),FORCE)
-ifneq ($(shell cat $(GEN)/.sfdc-stamp 2>/dev/null),$(strip $(SFDC) / $(SFDCVBCC) / lpnames))
+ifneq ($(shell cat $(GEN)/.sfdc-stamp 2>/dev/null),$(strip $(SFDC) / $(SFDCVBCC)))
 SFDCFORCE = FORCE
 endif
 # What a client includes of the generator's output (the library's own files are tracked by its objects, and
 # host_calls.h is for the host tests). Each depends on gen's stamp, so gen runs first.
-GENCLIENT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/inline/sqlite3_fp.h $(GEN)/proto/sqlite3.h
+GENCLIENT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/inline/sqlite3_macros.h $(GEN)/proto/sqlite3.h
 gen-sfdc: $(GEN)/.sfdc-stamp
-$(GEN)/.sfdc-stamp: $(GENCLIENT) $(SFDCBIN) $(SFDCFORCE)
+$(GEN)/.sfdc-stamp: $(GENCLIENT) tools/sfdc-macros.sed $(SFDCBIN) $(SFDCFORCE)
 	@rm -f $@          # first, as for gen's stamp
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/lvo
 	$(SFDC) --mode=macros -o $@.tmp $(GEN)/sqlite3.sfd
-	@$(LPNAMES) $@.tmp > $(GEN)/inline/sqlite3.h && rm $@.tmp
+	@sed -f tools/sfdc-macros.sed $@.tmp > $(GEN)/inline/sqlite3.h && rm $@.tmp
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i $(GEN)/sqlite3.sfd
 	$(SFDCVBCC) --mode=macros -o $(GEN)/inline/sqlite3_vbcc.h $(GEN)/sqlite3.sfd
-	@echo '$(strip $(SFDC) / $(SFDCVBCC) / lpnames)' > $@
+	@echo '$(strip $(SFDC) / $(SFDCVBCC))' > $@
 
 test-abi-68k: gen gen-sfdc
 	$(TOOLCHAIN)/bin/m68k-amigaos-gcc -noixemul -m68020-60 -msoft-float -Os -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc \

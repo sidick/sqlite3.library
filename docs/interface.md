@@ -39,7 +39,8 @@ the generator. (The largest call, `sqlite3_create_function_v2`, has nine.)
 ## What is exported
 
 Every public function that this build compiles in, except those in `interface/excluded.txt`, each with
-its reason: the deprecated ones, `sqlite3_test_control`, and the registrations that outlive their
+its reason: the deprecated ones, `sqlite3_test_control`, the internal `sqlite3_os_init` and
+`sqlite3_os_end`, and the registrations that outlive their
 caller (`sqlite3_auto_extension`, `sqlite3_vfs_register`), which can be added later once the dead-client
 reaper can undo them. The compiled set comes from the symbols of the 68k `sqlite3.o`, so an upstream
 function this configuration omits (sessions, R-Tree, FTS) is not a vector. The list only ever grows.
@@ -56,7 +57,7 @@ belongs to the library, not to any one client.
 | `interface/sqlite3.sfd` | The contract, generated from the two lists and the header. Shipped. |
 | `build/gen/sqlite3.h` | The client header: upstream's, with the declarations of split and `...` functions replaced by inline wrappers. |
 | `build/gen/lib_entries.c`, `lib_table.inc` | Library side: one register-argument entry per vector, and the table. |
-| `build/gen/inline/` | `sqlite3.h` from `sfdc --mode=macros`, plus `sqlite3_fp.h` (see below). |
+| `build/gen/inline/` | `sqlite3.h` from `sfdc --mode=macros`, plus `sqlite3_macros.h` (see below). |
 | `src/lib_overrides.c` | The hand-written entries: the `va_list` forms that need to read arguments per option, and the two above. |
 
 Compiler-specific files (inlines, pragmas, stubs, `clib`, LVOs) come from the SFD with `sfdc`, so
@@ -65,7 +66,7 @@ other compilers and OS4, MorphOS and AROS builds need only the SFD.
 The toolchain's `inline/macros.h` lacks some of the call macros sfdc's output uses (`create_function_v2` is `LP9FP4`),
 and some of those it has work out the library base after loading the argument registers, so a program whose
 `SQLite3Base` is a macro that calls a function would pass garbage. The generator writes its own for every shape
-used (`sqlite3_fp.h`), named `SQLITE3_LP...`, and the build puts those names into sfdc's output.
+used (`sqlite3_macros.h`), named `SQLITE3_LP...`, and `tools/sfdc-macros.sed` puts those names into sfdc's output.
 
 ## Updating for a new SQLite
 
