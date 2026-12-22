@@ -29,6 +29,8 @@ SECTION, BODY = "   ", " " * 8
 CALLBACK_NOTE = ("Callbacks are called with the standard C convention, arguments on the stack, and run on the stack SQLite is "
                  "using. Declare them __saveds in a program compiled for small data. See --background--.")
 
+CALLBACK_STRUCTS = re.compile(r"\bsqlite3_(module|vfs|io_methods|mutex_methods|mem_methods|pcache_methods2?)\b")
+
 errors = []
 
 
@@ -44,7 +46,6 @@ class Doc:
     def __init__(self, name, args, result):
         self.name, self.args, self.result = name, args, result
         self.purpose, self.items, self.notes = "", {}, []
-        self.callbacks = False      # CALLBACKS: the program's functions are in a structure it passes
 
 
 def read_text(path):
@@ -86,8 +87,6 @@ def read_text(path):
         elif doc and line.startswith("NOTE "):
             doc.notes.append(line[5:])
             item = (doc.notes, len(doc.notes) - 1)
-        elif doc and line == "CALLBACKS":
-            doc.callbacks, item = True, None
         elif doc and not doc.purpose:
             doc.purpose, item = line, None
         else:
@@ -304,7 +303,11 @@ def render(text, links):
     # ^ marks a statement that upstream's tests cover; ^( ... )^ marks several.
     text = re.sub(r"\)\^", "", text)
     text = re.sub(r"\^\(", "", text).replace("^", "")
-    return Render(WIDTH - len(BODY)).run(unlink(text, links))
+    text = unlink(text, links)
+    # Upstream writes a "less than" as an entity, so any other < is a tag nobody taught Render.
+    for m in re.finditer(r"<[/!A-Za-z][^\n]{0,30}", TAG.sub("", text)):
+        error("unknown tag in upstream's comment: %s", m.group(0))
+    return Render(WIDTH - len(BODY)).run(text)
 
 
 # ---- one autodoc --------------------------------------------------------------------------
@@ -506,9 +509,13 @@ def main():
         for i in set(d.items) - set(d.args) - {d.result}:
             error("%s: %s is described, but not an argument or the result", n, i)
         notes = list(d.notes)
-        if d.callbacks or any(q.fnptr for q in f.params):
+        if any(q.fnptr or CALLBACK_STRUCTS.search(q.ctype) for q in f.params):
             notes.append(CALLBACK_NOTE)
         if mates[0] is p:
+            # What is particular to the others belongs beside the text that describes them.
+            for t in dict.fromkeys(t for m in mates[1:] for t in m.doc.notes
+                                   if t not in d.notes and not t.startswith("See %s()" % n)):
+                notes.append("%s: %s" % (", ".join(m.name + "()" for m in mates[1:] if t in m.doc.notes), t))
             gone = [l for l in dict.fromkeys(links) if l in funcs and l not in exported]
             if gone:
                 notes.append("Mentioned above, but not in this library: %s." % ", ".join(g + "()" for g in gone))
@@ -531,10 +538,7 @@ def main():
                 error("%s: a line of %d characters: %s", name, len(l), l.strip())
             if re.search(r"[^\x20-\x7e]", l):
                 error("%s: not plain ASCII: %s", name, l.strip())
-            # Any tag, known or not; --background-- is ours, and has #include <...> in it.
-            if sheet is not out[1] and re.search(r"</?[A-Za-z]\w*(\s+\w+\s*=[^>]*)?/?>|dateof:", l):
-                error("%s: markup is left: %s", name, l.strip())
-            elif TAG.search(re.sub(r"<\w+ [^=>]*>", "", l)) or re.search(r"\^|&#?\w+;|\[\[|\]\]|\[[a-z][^\]]*\|", l) or re.search(r"\[(sqlite3_|SQLITE_)", l):
+            if TAG.search(re.sub(r"<\w+ [^=>]*>", "", l)) or re.search(r"\^|dateof:|&#?\w+;|\[\[|\]\]|\[[a-z][^\]]*\|", l) or re.search(r"\[(sqlite3_|SQLITE_)", l):
                 error("%s: markup is left: %s", name, l.strip())
     if errors:
         return finish()

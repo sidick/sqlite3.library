@@ -155,14 +155,18 @@ def synth_name(ctype, idx, used):
     return name
 
 
+def stars(text):
+    """char**x and char * *x as char **x."""
+    return re.sub(r"\s*((?:\*\s*)+)", lambda m: " " + "".join(m.group(1).split()), text).strip()
+
+
 def parse_param(text, idx):
     text = " ".join(text.split())
     m = re.match(r"^(.*?)\(\s*\*\s*(\w*)\s*\)\s*\((.*)\)$", text)
     if m:  # function pointer
         name = m.group(2) or "xCallback%d" % idx
         return Param("%s(*%s)(%s)" % (m.group(1), name, m.group(3)), name, True)
-    text = re.sub(r"\s*\*\s*", " *", text)
-    text = re.sub(r"\*(?: \*)+", lambda m: m.group(0).replace(" ", ""), text).strip()
+    text = stars(text)
     toks = [t for t in re.findall(r"\w+", text) if t not in ("const", "volatile", "struct")]
     if set(toks) <= BUILTIN or len(toks) <= 1:  # unnamed in the header: a name is chosen after the whole list is known
         return Param(text, None)
@@ -182,7 +186,7 @@ def parse_header(path):
     for m in pat.finditer(t):
         name = m.group(2)
         ret = " ".join(m.group(1)[: -len(name)].split()).replace(" *", " *")
-        ret = re.sub(r"\s*\*", " *", ret).strip()
+        ret = stars(ret)
         args = " ".join(m.group(3).split())
         params, variadic = [], False
         if args != "void" and args != "":

@@ -10,7 +10,6 @@
 #   the purpose, on one line
 #   name -- ...        describes one argument or result here, instead of the glossary
 #   NOTE ...           one paragraph of NOTES
-#   CALLBACKS          adds the note about callbacks, for a function that takes them in a structure
 #
 # The generator refuses a function that is missing here, one that does not exist, a wrong number of arguments
 # and an argument nobody describes.
@@ -412,6 +411,7 @@ used -- 1 if it was used, otherwise 0.
 @sqlite3_complete(sql) = complete
 test if text is a whole SQL statement
 complete -- 1 if it is, 0 if more is needed, or SQLITE_NOMEM.
+NOTE The text must not be NULL: this SQLite is built without the check for it.
 
 @sqlite3_complete16(sql16) = complete
 test if UTF-16 text is a whole SQL statement
@@ -498,7 +498,6 @@ register a kind of virtual table
 name -- its name, UTF-8.
 module -- the sqlite3_module structure with its methods, which must stay valid. NULL removes it.
 arg -- any pointer. It is passed to the xCreate and xConnect methods.
-CALLBACKS
 
 @sqlite3_create_module_v2(db, name, module, arg, xDestroy) = rc
 register a kind of virtual table, with a destructor
@@ -651,7 +650,7 @@ name -- the name of the rollback journal.
 @sqlite3_filename_wal(filename) = name
 get the write-ahead log's name from a file name of SQLite's
 name -- NULL, always.
-NOTE This SQLite is built without write-ahead logging, so there is no such file.
+NOTE This SQLite is built without write-ahead logging, so the result is NULL.
 
 @sqlite3_finalize(stmt) = rc
 free a prepared statement
@@ -703,7 +702,7 @@ NOTE The limit is the library's: it applies to all programs together, and stays 
 find out what is missing from an SQL statement
 missing -- SQLITE_OK if the statement is complete, SQLITE_EMPTY if there is only space and comments, or another
   value if more is needed.
-NOTE sql must not be NULL: this SQLite is built without the check for it.
+NOTE The text must not be NULL: this SQLite is built without the check for it.
 
 @sqlite3_initialize() = rc
 initialize SQLite (not needed)
