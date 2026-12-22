@@ -19,6 +19,7 @@ generated library interface.
 | `build/amiga/sqlite3-static` | The same shell with SQLite linked in. |
 | `build/amiga/libsqlite3.a` | A link library: opens `sqlite3.library` at start-up, so a program needs no `OpenLibrary()` of its own. |
 | `build/gen/` | The client header `sqlite3.h` and the `inline/` headers it includes (gcc and vbcc), with `proto/`, `clib/` and `lvo/`. |
+| `build/gen/sqlite3.doc` | The autodocs: every function's registers, arguments and result, with SQLite's own description. `make autodoc` makes it. |
 | `interface/sqlite3.sfd` | The library's interface. Other compilers' stubs and pragmas can be made from it with `sfdc`. |
 
 ## Building
@@ -40,7 +41,8 @@ make test-host                                       # host tests (more run when
 ```
 
 `make dist` makes `build/dist/sqlite3_library.lha` and its Aminet `.readme`. The archive has `Libs/sqlite3.library` and
-`C/sqlite3` (both stripped) to copy onto a disk, and under `Developer/` the headers, `libsqlite3.a` and the SFD.
+`C/sqlite3` (both stripped) to copy onto a disk, and under `Developer/` the headers, `libsqlite3.a`, the
+autodocs and the SFD.
 `make -f Makefile.amiga test-dist` also tests the archive's files: the shell, and a
 program built with its headers and link library (needs volamos).
 

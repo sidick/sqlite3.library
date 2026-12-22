@@ -218,7 +218,7 @@ $(LHABUILT):
 dist: dist-remove $(filter $(LHABUILT),$(LHA)) $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt $(DISTREADME) examples/notes.c
 	@$(MAKE) -s -f Makefile check-interface
 	mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
-	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Developer/examples $(DISTDIR)/Docs
+	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Developer/autodocs $(DISTDIR)/Developer/examples $(DISTDIR)/Docs
 	$(STRIP) -o $(DISTDIR)/Libs/sqlite3.library $(B)/sqlite3.library
 	$(STRIP) -o $(DISTDIR)/C/sqlite3 $(B)/sqlite3
 	cp $(B)/libsqlite3.a $(DISTDIR)/Developer/lib/
@@ -226,6 +226,7 @@ dist: dist-remove $(filter $(LHABUILT),$(LHA)) $(B)/sqlite3.library $(B)/sqlite3
 	@# by name: build/gen can hold files an older generator made
 	for f in $(DISTHEADERS); do mkdir -p $(DISTDIR)/Developer/include/$${f%/*} && cp $(GEN)/$$f $(DISTDIR)/Developer/include/$$f || exit 1; done
 	cp $(GEN)/sqlite3.sfd $(DISTDIR)/Developer/sfd/
+	cp $(GEN)/sqlite3.doc $(DISTDIR)/Developer/autodocs/
 	cp examples/notes.c $(DISTDIR)/Developer/examples/
 	cp docs/*.md $(GEN)/not-exported.txt $(DISTDIR)/Docs/
 	cp LICENSE THIRD-PARTY-NOTICES release/README.txt SQLITE_VERSION $(DISTREADME) $(DISTDIR)/
@@ -246,6 +247,10 @@ test-dist: dist $(if $(wildcard $(TOOLCHAIN)/bin/vc),$(B)/vbcc.config)
 	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -o build/dist-test/link_client test/link_client.c \
 	  -L$(UNPACKED)/Developer/lib -lsqlite3
 	@$(MAKE) -s -f Makefile test-link-client LIB68K=$(UNPACKED)/Libs/sqlite3.library LINK68K=build/dist-test/link_client
+	@# the autodocs: a page for every line of the contents
+	@doc=$(UNPACKED)/Developer/autodocs/sqlite3.doc; toc=$$(grep -c '^sqlite3.library/[^ ]*$$' $$doc); \
+	  pages=$$(grep -c '^sqlite3.library/[^ ]*  *sqlite3.library/' $$doc); [ "$$toc" -gt 200 ] && [ "$$toc" = "$$pages" ] || { echo "dist: the autodocs list $$toc pages and have $$pages"; exit 1; }; \
+	  echo "dist: autodocs with $$pages pages"
 	@# the example, built with the command its comment gives
 	@cd $(UNPACKED) && \
 	  cmd=$$(sed -n 's/^\*\*   \(m68k-amigaos-gcc .*\)/\1/p' Developer/examples/notes.c) && [ -n "$$cmd" ] && $(abspath $(TOOLCHAIN))/bin/$$cmd -Wall -Werror && \

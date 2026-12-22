@@ -57,6 +57,8 @@ belongs to the library, not to any one client.
 | `interface/sqlite3.sfd` | The contract, generated from the two lists and the header. Shipped. |
 | `build/gen/sqlite3.h` | The client header: upstream's, with the declarations of split and `...` functions replaced by inline wrappers. |
 | `build/gen/lib_entries.c`, `lib_table.inc` | Library side: one register-argument entry per vector, and the table. |
+| `interface/autodoc.txt` | The hand-written part of the autodocs: each function's argument names, purpose, inputs, result and Amiga notes. A function added to the library needs an entry. |
+| `build/gen/sqlite3.doc` | The autodocs, made by `tools/genautodoc.py` from that file, the entry list and the comments in `sqlite3.h`. Shipped. |
 | `build/gen/inline/` | `sqlite3.h` from `sfdc --mode=macros`, plus `sqlite3_macros.h` (see below). |
 | `src/lib_overrides.c` | The hand-written entries: the `va_list` forms that need to read arguments per option, and the two above. |
 

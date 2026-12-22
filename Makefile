@@ -119,7 +119,7 @@ GENIF   = python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interfac
           --excluded interface/excluded.txt --sfd $(GEN)/sqlite3.sfd --defined interface/defined.txt
 VFSOBJS = test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c
 
-.PHONY: test-abi check-interface
+.PHONY: test-abi check-interface autodoc
 # What the generator writes. One that is missing makes it run again (by existence, not time). The generator
 # writes a file only when its content changes, so after a run that changed nothing the files keep their times.
 GENOUT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/lib_entries.c $(GEN)/lib_entries.h $(GEN)/lib_table.inc \
@@ -132,6 +132,14 @@ $(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt 
 	@touch $@
 $(GENOUT): $(GEN)/.stamp
 	@:                 # a recipe, so that make looks at their times again after genif has run
+
+# The autodocs. genautodoc.py stops if a function has no entry in interface/autodoc.txt, or one that does not fit it.
+autodoc: $(GEN)/sqlite3.doc
+$(GEN)/sqlite3.doc: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt interface/autodoc.txt tools/genif.py tools/genautodoc.py
+	@mkdir -p $(GEN)
+	python3 -B tools/genautodoc.py --header $(SQLITE)/sqlite3.h --entries interface/entries.txt \
+	  --excluded interface/excluded.txt --text interface/autodoc.txt --out $@
+	@touch $@          # it is written only when its content changes
 
 $(B)/abi_ref: test/abi_client.c test/abi_host_init.c $(B)/sqlite3.o $(VFSOBJS) src/*.h
 	$(CC) $(CFLAGS) -o $@ test/abi_client.c test/abi_host_init.c $(VFSOBJS) $(B)/sqlite3.o -lpthread
@@ -174,7 +182,7 @@ test-abi: $(B)/track_test $(B)/abi_ref $(B)/abi_lowered $(B)/abi_policy
 	@grep -q '^done' $(B)/abi_ref.out
 
 # The committed SFD is the contract: it must be what the generator makes today.
-check-interface: gen
+check-interface: gen autodoc
 	python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interface/entries.txt --excluded interface/excluded.txt \
 	  --sfd $(GEN)/check.sfd --defined interface/defined.txt --strict
 	diff -u interface/sqlite3.sfd $(GEN)/check.sfd && echo "interface: the committed SFD is what the lists generate"

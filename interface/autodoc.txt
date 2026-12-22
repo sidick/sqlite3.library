@@ -1,0 +1,1472 @@
+# The hand-written part of the autodocs (build/gen/sqlite3.doc, made by tools/genautodoc.py).
+#
+# FUNCTION, SEE ALSO and the register lists are generated from upstream's header and the entry lists. Here is
+# what those cannot give: for every function its arguments' names, its one-line purpose, and what is particular
+# to the Amiga. A continuation line is indented.
+#
+#   %glossary          arguments and results described once, used wherever the name appears
+#   %background        the text of --background--; a line starting with a space is kept as it is
+#   @function(names of the arguments, in order) = name of the result
+#   the purpose, on one line
+#   name -- ...        describes one argument or result here, instead of the glossary
+#   NOTE ...           one paragraph of NOTES
+#
+# The generator refuses a function that is missing here, one that does not exist, a wrong number of arguments
+# and an argument nobody describes.
+
+%glossary
+rc -- SQLITE_OK (0), or an error code.
+db -- the database connection, from sqlite3_open() or sqlite3_open_v2().
+stmt -- the prepared statement, from sqlite3_prepare_v2() or one of its variants.
+ctx -- the function's context: the first argument of the callback that calls this.
+value -- the SQL value.
+blob -- the open BLOB, from sqlite3_blob_open().
+str -- the dynamic string, from sqlite3_str_new().
+backup -- the backup, from sqlite3_backup_init().
+mutex -- the mutex, from sqlite3_mutex_alloc(), or NULL, which does nothing.
+info -- the structure SQLite passed to the xBestIndex method.
+filename -- a file name that SQLite made: from sqlite3_db_filename(), sqlite3_create_filename(), or passed to a VFS's
+  xOpen method. Not an ordinary string.
+index -- the number of the parameter in the statement. The first is 1.
+column -- the number of the column. The first is 0.
+schema -- the name of the database in this connection: "main", "temp", or the name it was attached under. NULL is the main
+  one.
+xDel -- called with the pointer when SQLite no longer needs it, or SQLITE_STATIC (the data stays valid and unchanged), or
+  SQLITE_TRANSIENT (SQLite makes its own copy before the call returns).
+xDestroy -- called with the data pointer when SQLite no longer needs it, or NULL.
+sql -- the SQL, zero-terminated.
+sql16 -- the SQL, zero-terminated UTF-16 (big-endian).
+arg -- any pointer. It is passed to the callback as it is.
+reset -- not 0 to reset the highest value to the current one.
+
+%background
+sqlite3.library is SQLite, the SQL database engine, as a shared library for AmigaOS 3.x on the 68020 or better. Programs use
+SQLite's standard C API: the functions are called sqlite3_open(), sqlite3_step() and so on, with the arguments SQLite documents.
+
+The FUNCTION texts below are SQLite's own reference documentation, from sqlite3.h. The other sections, and the names given to
+the arguments, are this library's. What SQLite's text says about threads applies to AmigaOS tasks and processes. Terms it does not
+explain, the SQL language and the C structures and constants are documented at https://sqlite.org/ and in the comments of
+<sqlite3.h>.
+
+OPENING THE LIBRARY
+
+Include <sqlite3.h> or <proto/sqlite3.h>, which are the same thing. Then either link with the link library (-lsqlite3), which
+opens the library before main() and closes it at exit, or open it yourself:
+
+    #include <proto/exec.h>
+    #include <proto/sqlite3.h>
+
+    struct Library *SQLite3Base;
+
+    if ((SQLite3Base = OpenLibrary("sqlite3.library", 1)))
+    {
+        sqlite3 *db;
+
+        if (sqlite3_open("Work:test.db", &db) == SQLITE_OK)
+            sqlite3_exec(db, "CREATE TABLE t(x)", NULL, NULL, NULL);
+        sqlite3_close(db);       /* needed even if the open failed */
+        CloseLibrary(SQLite3Base);
+    }
+
+Every OpenLibrary() gives a base of its own, which records the task that opened it and the connections made with it.
+CloseLibrary() closes the connections still open, and rolls back what they had not committed. The library must be called from a
+process, not a plain task, since it uses dos.library.
+
+TASKS
+
+A connection belongs to the base it was opened with. A process that uses the library for itself should open it for itself: when
+a task has gone, the connections made with the base it opened are abandoned and their unfinished transactions undone. Several
+processes may use one connection, as SQLite allows, if the one that opened the library outlives them.
+
+64-BIT INTEGERS AND DOUBLES
+
+Only 32-bit values and pointers cross into the library. A 64-bit integer or a double argument crosses as two ULONGs, the high half
+first. A 64-bit integer or double result is written to an array of two ULONGs whose address is the last argument, high half first.
+The library functions that work this way have names that end in _hl. With gcc and vbcc the header hides them behind the standard
+names. The SYNOPSIS of such a function shows both: the C function first, then the library function with its registers. Assembler
+programs, and compilers without a 64-bit type, call the latter. A double is in IEEE double precision format, whatever the
+program's floating point options are.
+
+Functions that take a variable number of arguments are done in the same way: the header turns them into a call of a library
+function that takes a va_list, a pointer to the arguments as they lie on the stack.
+
+CALLBACKS
+
+Functions that a program gives to SQLite are called with the standard C convention, arguments on the stack. A program compiled
+for small data must declare them __saveds. They run on the stack SQLite is using, and may be called from any process that uses
+the connection.
+
+The calls of the library are macros. To pass one by name, as in sqlite3_bind_text(stmt, 1, z, -1, sqlite3_free), the program must
+be linked with the link library, which has real functions.
+
+STACK
+
+4 KB of stack is enough to call any function. Those that may need more run on a stack of the library's, 128 KB by default.
+ENV:sqlite3/stack sets another size: a number of bytes, or with K or M after it, up to 4M. It is read when the library is
+loaded.
+
+FILES
+
+While a database is open the library holds an exclusive lock on its file (a shared one if it was opened read-only), so programs
+that do not use the library cannot open it. Programs that do share it, with SQLite's own locking between them. Opening a file that
+another program holds gives SQLITE_BUSY.
+
+A file can be 2 GB at most. A write past that gives SQLITE_FULL. Name the volume rather than the drive (MyDisk:my.db, not
+DF0:my.db) for a database on a removable disk. A name on a volume that is not mounted puts up the usual requester, unless
+pr_WindowPtr is -1. Network file systems are not supported.
+
+Use SFS or PFS3, with PRAGMA synchronous=EXTRA, for a database that must survive a power cut. FFS under Kickstart 3.1 can be left
+damaged by one.
+
+TEXT
+
+Text is UTF-8 or UTF-16, not the Amiga's ISO 8859-1. Convert characters above 127. "UTF-16 in native byte order" is
+big-endian. File names are passed to AmigaDOS as they are.
+
+MEMORY
+
+All programs share SQLite's memory allocator. What sqlite3_malloc() and the functions that return allocated memory give must be
+freed with sqlite3_free(), not with the compiler's free(). The library does not free it when a program exits: it stays allocated
+until the library is expunged.
+
+DIFFERENCES
+
+SQLite is built without write-ahead logging, shared cache, memory-mapped files, loadable extensions, R-Tree, FTS and sessions.
+Temporary tables and indices are always kept in memory. An expression can be 200 levels deep, a compound SELECT can have 50 parts
+and JSON can be nested 50 deep. The clock is taken as both UTC and local time, since AmigaDOS has no time zones.
+
+These are the library's to decide and refused or ignored when a program calls them: sqlite3_config(), sqlite3_initialize() and
+sqlite3_shutdown(). Functions that would leave something registered after the program that called them has gone, such as
+sqlite3_vfs_register() and sqlite3_auto_extension(), and most of SQLite's deprecated functions are not in the library.
+
+@sqlite3_aggregate_context(ctx, nBytes) = memory
+get the memory an aggregate function keeps its state in
+nBytes -- the number of bytes wanted. Only the first call for an aggregate counts; 0 allocates nothing.
+memory -- the memory, cleared when it is new, or NULL. SQLite frees it.
+
+@sqlite3_autovacuum_pages(db, xPages, arg, xDestroy) = rc
+set a callback that decides how much each autovacuum frees
+xPages -- called with arg, the database's name, its size in pages, its number of free pages and the page size; returns the number
+  of pages to free. NULL removes the callback.
+
+@sqlite3_backup_finish(backup) = rc
+end a backup and free its resources
+rc -- SQLITE_OK if no step failed, whether or not the backup was complete, or the error code.
+
+@sqlite3_backup_init(destDb, destName, sourceDb, sourceName) = backup
+start copying one database into another
+destDb -- the connection to copy to.
+destName -- the name of the database in it: "main", "temp", or an attached one's.
+sourceDb -- the connection to copy from. Not the same one.
+sourceName -- the name of the database in it.
+backup -- the backup, to be ended with sqlite3_backup_finish(), or NULL. The error is then in destDb.
+
+@sqlite3_backup_pagecount(backup) = pages
+get the size of the database a backup copies
+pages -- the number of pages in the source, as of the last step.
+
+@sqlite3_backup_remaining(backup) = pages
+get how much a backup has still to copy
+pages -- the number of pages left, as of the last step.
+
+@sqlite3_backup_step(backup, nPage) = rc
+copy some more pages
+nPage -- the most pages to copy, or a negative number for all that are left.
+rc -- SQLITE_OK if there are more to copy, SQLITE_DONE when all are copied, or an error code. After SQLITE_BUSY and SQLITE_LOCKED
+  the step can be tried again.
+
+@sqlite3_bind_blob(stmt, index, data, nBytes, xDel) = rc
+set a parameter to a BLOB
+data -- the bytes. NULL sets the parameter to NULL.
+nBytes -- the number of bytes. Not negative.
+
+@sqlite3_bind_blob64(stmt, index, data, nBytes, xDel) = rc
+set a parameter to a BLOB, with a 64-bit size
+data -- the bytes. NULL sets the parameter to NULL.
+nBytes -- the number of bytes.
+
+@sqlite3_bind_double(stmt, index, number) = rc
+set a parameter to a floating point number
+number -- the number.
+
+@sqlite3_bind_int(stmt, index, number) = rc
+set a parameter to a 32-bit integer
+number -- the number.
+
+@sqlite3_bind_int64(stmt, index, number) = rc
+set a parameter to a 64-bit integer
+number -- the number.
+
+@sqlite3_bind_null(stmt, index) = rc
+set a parameter to NULL
+
+@sqlite3_bind_parameter_count(stmt) = index
+get the largest parameter number in a statement
+index -- the number of the last parameter, or 0 if there are none.
+
+@sqlite3_bind_parameter_index(stmt, name) = index
+find a parameter by its name
+name -- the name, UTF-8, with its ":", "$", "@" or "?".
+index -- the number of the parameter, or 0 if there is none of that name.
+
+@sqlite3_bind_parameter_name(stmt, index) = name
+get the name of a parameter
+name -- the name with its first character (":", "$", "@" or "?"), or NULL if it has none or there is no such parameter.
+
+@sqlite3_bind_pointer(stmt, index, pointer, type, xDel) = rc
+set a parameter to a pointer only application code can read
+pointer -- the pointer. SQL sees NULL.
+type -- a string that says what it points to, which sqlite3_value_pointer() must give too. It must stay valid: use a string
+  constant.
+xDel -- called with the pointer when SQLite no longer needs it, or NULL.
+
+@sqlite3_bind_text(stmt, index, text, nBytes, xDel) = rc
+set a parameter to UTF-8 text
+text -- the text. NULL sets the parameter to NULL.
+nBytes -- its length in bytes, or a negative number if it is zero-terminated.
+
+@sqlite3_bind_text16(stmt, index, text, nBytes, xDel) = rc
+set a parameter to UTF-16 text
+text -- the text, big-endian unless it starts with a byte order mark. NULL sets the parameter to NULL.
+nBytes -- its length in bytes (not characters), or a negative number if it is zero-terminated.
+
+@sqlite3_bind_text64(stmt, index, text, nBytes, xDel, encoding) = rc
+set a parameter to text in a given encoding
+text -- the text. NULL sets the parameter to NULL.
+nBytes -- its length in bytes.
+encoding -- SQLITE_UTF8, SQLITE_UTF8_ZT, SQLITE_UTF16, SQLITE_UTF16BE or SQLITE_UTF16LE.
+
+@sqlite3_bind_value(stmt, index, value) = rc
+set a parameter to a copy of an SQL value
+value -- the value.
+
+@sqlite3_bind_zeroblob(stmt, index, nBytes) = rc
+set a parameter to a BLOB full of zeros
+nBytes -- the size. A negative one gives an empty BLOB.
+
+@sqlite3_bind_zeroblob64(stmt, index, nBytes) = rc
+set a parameter to a BLOB full of zeros, with a 64-bit size
+nBytes -- the size.
+
+@sqlite3_blob_bytes(blob) = nBytes
+get the size of an open BLOB
+nBytes -- the size in bytes. It cannot be changed by writing.
+
+@sqlite3_blob_close(blob) = rc
+close an open BLOB
+blob -- the open BLOB, from sqlite3_blob_open(), or NULL, which does nothing. It is closed even if an error is returned.
+
+@sqlite3_blob_open(db, schema, table, columnName, row, writable, blobPtr) = rc
+open a BLOB, to read or write it in pieces
+schema -- the name of the database: "main", "temp", or the name it was attached under.
+table -- the table's name.
+columnName -- the column's name.
+row -- the rowid of the row.
+writable -- 0 to read only, anything else to write too.
+blobPtr -- where to put the open BLOB. It gets NULL on an error, except SQLITE_MISUSE.
+
+@sqlite3_blob_read(blob, buffer, nBytes, offset) = rc
+read part of an open BLOB
+buffer -- where to put the bytes.
+nBytes -- how many to read. The BLOB must have that many from offset on.
+offset -- where in the BLOB to start.
+
+@sqlite3_blob_reopen(blob, row) = rc
+move an open BLOB to another row of its table
+row -- the rowid of the row.
+
+@sqlite3_blob_write(blob, data, nBytes, offset) = rc
+write part of an open BLOB
+data -- the bytes to write.
+nBytes -- how many to write. They must fit: a BLOB cannot grow this way.
+offset -- where in the BLOB to start.
+
+@sqlite3_busy_handler(db, xBusy, arg) = rc
+set a callback for when a database is locked
+xBusy -- called with arg and the number of times it has been called for this lock; returns 0 to give up (SQLITE_BUSY), anything
+  else to try again. NULL removes the callback.
+NOTE Not used while opening a file that another program holds: sqlite3_open() returns SQLITE_BUSY at once.
+
+@sqlite3_busy_timeout(db, ms) = rc
+set how long to wait for a locked database
+ms -- the number of milliseconds, or 0 or less not to wait.
+NOTE Not used while opening a file that another program holds: sqlite3_open() returns SQLITE_BUSY at once.
+
+@sqlite3_changes(db) = rows
+get the number of rows the last statement changed
+rows -- the number of rows the last INSERT, UPDATE or DELETE changed.
+
+@sqlite3_changes64(db) = rows
+get the number of rows the last statement changed, as 64 bits
+rows -- the number of rows the last INSERT, UPDATE or DELETE changed.
+
+@sqlite3_clear_bindings(stmt) = rc
+set all parameters of a statement to NULL
+
+@sqlite3_close(db) = rc
+close a database connection
+db -- the connection, or NULL, which does nothing.
+rc -- SQLITE_OK, or SQLITE_BUSY if there are statements not finalized, BLOBs not closed or backups not finished; the connection
+  is then still open.
+NOTE CloseLibrary() closes the connections made with a base that are still open, and rolls back their open transactions.
+
+@sqlite3_close_v2(db) = rc
+close a database connection when it is no longer used
+db -- the connection, or NULL, which does nothing.
+rc -- SQLITE_OK. With statements, BLOBs or backups left, the connection goes away with the last of them.
+NOTE The library forgets the connection when this returns, so CloseLibrary() will not close one that is still waiting for its
+  statements. Finalize them before exiting.
+
+@sqlite3_collation_needed(db, arg, xNeeded) = rc
+set a callback for unknown collating sequences
+xNeeded -- called with arg, the connection, the encoding preferred and the name of the collating sequence wanted (UTF-8). It should
+  create it. NULL removes the callback.
+
+@sqlite3_collation_needed16(db, arg, xNeeded) = rc
+set a callback for unknown collating sequences, with UTF-16 names
+xNeeded -- called with arg, the connection, the encoding preferred and the name of the collating sequence wanted (UTF-16). It
+  should create it. NULL removes the callback.
+
+@sqlite3_column_blob(stmt, column) = data
+get a column of the current row as a BLOB
+data -- the bytes, or NULL if the value is NULL or empty. Valid until the statement is stepped, reset or finalized, or the value is
+  converted.
+
+@sqlite3_column_bytes(stmt, column) = nBytes
+get the size of a column's BLOB or UTF-8 text
+nBytes -- the size in bytes, without the zero at the end. Call sqlite3_column_text() or sqlite3_column_blob() first.
+
+@sqlite3_column_bytes16(stmt, column) = nBytes
+get the size of a column's UTF-16 text
+nBytes -- the size in bytes, without the zero at the end. Call sqlite3_column_text16() first.
+
+@sqlite3_column_count(stmt) = columns
+get the number of columns a statement returns
+columns -- the number of columns, or 0 if the statement returns no data.
+
+@sqlite3_column_decltype(stmt, column) = type
+get the type a result column was declared with
+type -- the type in the CREATE TABLE statement, UTF-8, or NULL if the column is an expression.
+
+@sqlite3_column_decltype16(stmt, column) = type
+get the type a result column was declared with, in UTF-16
+type -- the type in the CREATE TABLE statement, UTF-16, or NULL if the column is an expression.
+
+@sqlite3_column_double(stmt, column) = number
+get a column of the current row as a floating point number
+number -- the value, converted if it is of another type.
+
+@sqlite3_column_int(stmt, column) = number
+get a column of the current row as a 32-bit integer
+number -- the value, converted if it is of another type. A larger integer loses its upper bits.
+
+@sqlite3_column_int64(stmt, column) = number
+get a column of the current row as a 64-bit integer
+number -- the value, converted if it is of another type.
+
+@sqlite3_column_name(stmt, column) = name
+get the name of a result column
+name -- the name, UTF-8, or NULL if memory ran out. Valid until the statement is finalized or prepared again, or the name is asked
+  for in the other encoding.
+
+@sqlite3_column_name16(stmt, column) = name
+get the name of a result column, in UTF-16
+name -- the name, UTF-16, or NULL if memory ran out. Valid until the statement is finalized or prepared again, or the name is asked
+  for in the other encoding.
+
+@sqlite3_column_text(stmt, column) = text
+get a column of the current row as UTF-8 text
+text -- the text, zero-terminated, or NULL if the value is NULL. Valid until the statement is stepped, reset or finalized, or the
+  value is converted.
+
+@sqlite3_column_text16(stmt, column) = text
+get a column of the current row as UTF-16 text
+text -- the text, zero-terminated and big-endian, or NULL if the value is NULL. Valid until the statement is stepped, reset or
+  finalized, or the value is converted.
+
+@sqlite3_column_type(stmt, column) = type
+get the type of a value in the current row
+type -- SQLITE_INTEGER, SQLITE_FLOAT, SQLITE_TEXT, SQLITE_BLOB or SQLITE_NULL. Ask before the value is converted.
+
+@sqlite3_column_value(stmt, column) = value
+get a column of the current row as an SQL value
+value -- the value, unprotected: only for sqlite3_bind_value(), sqlite3_result_value() and sqlite3_value_dup().
+
+@sqlite3_commit_hook(db, xCommit, arg) = oldArg
+set a callback for every commit
+xCommit -- called with arg before each commit; anything but 0 turns the commit into a rollback. NULL removes the callback.
+oldArg -- the arg of the previous callback, or NULL.
+
+@sqlite3_compileoption_get(number) = option
+list the options SQLite was compiled with
+number -- the number of the option. The first is 0.
+option -- the option, without the SQLITE_ in front, or NULL after the last.
+
+@sqlite3_compileoption_used(option) = used
+test for an option SQLite was compiled with
+option -- the name, with or without the SQLITE_ in front.
+used -- 1 if it was used, otherwise 0.
+
+@sqlite3_complete(sql) = complete
+test if text is a whole SQL statement
+complete -- 1 if it is, 0 if more is needed, or SQLITE_NOMEM.
+
+@sqlite3_complete16(sql16) = complete
+test if UTF-16 text is a whole SQL statement
+complete -- 1 if it is, 0 if more is needed, or SQLITE_NOMEM.
+
+@sqlite3_config(option, ...) = rc
+configure SQLite globally (refused)
+option -- an SQLITE_CONFIG_ constant. The arguments after it depend on it.
+rc -- SQLITE_MISUSE, always.
+NOTE SQLite's global state is shared by all programs and is set by the library, so every option is refused. Use
+  sqlite3_db_config() and PRAGMA statements for one connection.
+
+@sqlite3_context_db_handle(ctx) = db
+get the connection an SQL function was called from
+db -- the connection.
+
+@sqlite3_create_collation(db, name, encoding, arg, xCompare) = rc
+define a collating sequence
+name -- its name, UTF-8.
+encoding -- the encoding xCompare wants its strings in: SQLITE_UTF8, SQLITE_UTF16LE, SQLITE_UTF16BE, SQLITE_UTF16 or
+  SQLITE_UTF16_ALIGNED.
+xCompare -- called with arg, then the length in bytes and address of each string; returns a negative number, 0 or a positive one.
+  The strings are not zero-terminated. NULL removes the collating sequence.
+
+@sqlite3_create_collation16(db, name, encoding, arg, xCompare) = rc
+define a collating sequence, with its name in UTF-16
+name -- its name, UTF-16.
+encoding -- the encoding xCompare wants its strings in: SQLITE_UTF8, SQLITE_UTF16LE, SQLITE_UTF16BE, SQLITE_UTF16 or
+  SQLITE_UTF16_ALIGNED.
+xCompare -- called with arg, then the length in bytes and address of each string; returns a negative number, 0 or a positive one.
+  The strings are not zero-terminated. NULL removes the collating sequence.
+
+@sqlite3_create_collation_v2(db, name, encoding, arg, xCompare, xDestroy) = rc
+define a collating sequence, with a destructor
+name -- its name, UTF-8.
+encoding -- the encoding xCompare wants its strings in: SQLITE_UTF8, SQLITE_UTF16LE, SQLITE_UTF16BE, SQLITE_UTF16 or
+  SQLITE_UTF16_ALIGNED.
+xCompare -- called with arg, then the length in bytes and address of each string; returns a negative number, 0 or a positive one.
+  The strings are not zero-terminated. NULL removes the collating sequence.
+xDestroy -- called with arg when the collating sequence is removed, but not if this call fails, or NULL.
+
+@sqlite3_create_filename(database, journal, wal, nParams, params) = filename
+make a file name for a VFS
+database -- the name of the database file.
+journal -- the name of its rollback journal.
+wal -- the name of its write-ahead log.
+nParams -- the number of URI parameters.
+params -- the parameters: 2 * nParams strings, a name and a value for each.
+filename -- the file name, to be freed with sqlite3_free_filename(), or NULL.
+
+@sqlite3_create_function(db, name, nArgs, flags, arg, xFunc, xStep, xFinal) = rc
+define an SQL function
+name -- its name, UTF-8, at most 255 bytes.
+nArgs -- the number of arguments it takes, or -1 for any number.
+flags -- the encoding it prefers (such as SQLITE_UTF8), with SQLITE_DETERMINISTIC, SQLITE_DIRECTONLY and the like.
+arg -- any pointer. sqlite3_user_data() returns it to the function.
+xFunc -- the function, for a scalar function, otherwise NULL.
+xStep -- for an aggregate, called for each row, otherwise NULL.
+xFinal -- for an aggregate, called at the end, otherwise NULL. All three NULL remove the function.
+
+@sqlite3_create_function16(db, name, nArgs, flags, arg, xFunc, xStep, xFinal) = rc
+define an SQL function, with its name in UTF-16
+name -- its name, UTF-16, at most 255 bytes when converted to UTF-8.
+nArgs -- the number of arguments it takes, or -1 for any number.
+flags -- the encoding it prefers (such as SQLITE_UTF8), with SQLITE_DETERMINISTIC, SQLITE_DIRECTONLY and the like.
+arg -- any pointer. sqlite3_user_data() returns it to the function.
+xFunc -- the function, for a scalar function, otherwise NULL.
+xStep -- for an aggregate, called for each row, otherwise NULL.
+xFinal -- for an aggregate, called at the end, otherwise NULL. All three NULL remove the function.
+
+@sqlite3_create_function_v2(db, name, nArgs, flags, arg, xFunc, xStep, xFinal, xDestroy) = rc
+define an SQL function, with a destructor
+name -- its name, UTF-8, at most 255 bytes.
+nArgs -- the number of arguments it takes, or -1 for any number.
+flags -- the encoding it prefers (such as SQLITE_UTF8), with SQLITE_DETERMINISTIC, SQLITE_DIRECTONLY and the like.
+arg -- any pointer. sqlite3_user_data() returns it to the function.
+xFunc -- the function, for a scalar function, otherwise NULL.
+xStep -- for an aggregate, called for each row, otherwise NULL.
+xFinal -- for an aggregate, called at the end, otherwise NULL. All three NULL remove the function.
+xDestroy -- called with arg when the function is removed or this call fails, or NULL.
+
+@sqlite3_create_module(db, name, module, arg) = rc
+register a kind of virtual table
+name -- its name, UTF-8.
+module -- the sqlite3_module structure with its methods, which must stay valid. NULL removes it.
+arg -- any pointer. It is passed to the xCreate and xConnect methods.
+
+@sqlite3_create_module_v2(db, name, module, arg, xDestroy) = rc
+register a kind of virtual table, with a destructor
+name -- its name, UTF-8.
+module -- the sqlite3_module structure with its methods, which must stay valid. NULL removes it.
+arg -- any pointer. It is passed to the xCreate and xConnect methods.
+xDestroy -- called with arg when SQLite no longer needs it or this call fails, or NULL.
+
+@sqlite3_create_window_function(db, name, nArgs, flags, arg, xStep, xFinal, xValue, xInverse, xDestroy) = rc
+define an aggregate that can be a window function
+name -- its name, UTF-8, at most 255 bytes.
+nArgs -- the number of arguments it takes, or -1 for any number.
+flags -- the encoding it prefers (such as SQLITE_UTF8), with SQLITE_DETERMINISTIC, SQLITE_DIRECTONLY and the like.
+arg -- any pointer. sqlite3_user_data() returns it to the function.
+xStep -- called for each row that is added.
+xFinal -- called at the end, to return the result.
+xValue -- called to return the result so far, or NULL if it cannot be a window function.
+xInverse -- called for each row that leaves the window, or NULL if it cannot be a window function.
+xDestroy -- called with arg when the function is removed or this call fails, or NULL.
+
+@sqlite3_data_count(stmt) = columns
+get the number of columns in the current row
+columns -- the number of columns, or 0 if there is no current row.
+
+@sqlite3_database_file_object(name) = file
+get the database file a journal belongs to
+name -- the journal's file name, as passed to the VFS's xOpen method.
+file -- the main database's sqlite3_file.
+NOTE Only for a VFS, and the library does not export sqlite3_vfs_register().
+
+@sqlite3_db_cacheflush(db) = rc
+write changed pages to disk in the middle of a transaction
+
+@sqlite3_db_config(db, option, ...) = rc
+configure a database connection
+option -- an SQLITE_DBCONFIG_ constant. The arguments after it depend on it.
+rc -- SQLITE_OK, or SQLITE_ERROR or SQLITE_MISUSE if the option is refused or unknown, or SQLITE_BUSY if it cannot be changed now.
+NOTE SQLITE_DBCONFIG_MAINDBNAME is refused, and so is SQLITE_DBCONFIG_LOOKASIDE with a buffer of the program's: pass NULL and SQLite
+  allocates it. Options that this version of the library does not know give SQLITE_MISUSE.
+
+@sqlite3_db_filename(db, schema) = filename
+get the name of a database's file
+filename -- the full name, "" for a temporary or in-memory database, or NULL if there is no such database. It belongs to the
+  connection.
+
+@sqlite3_db_handle(stmt) = db
+get the connection of a prepared statement
+db -- the connection it was prepared with.
+
+@sqlite3_db_mutex(db) = mutex
+get the mutex of a connection
+mutex -- the mutex, which sqlite3_mutex_enter() can hold over several calls.
+
+@sqlite3_db_name(db, number) = name
+get the name of an attached database
+number -- 0 for the main database, 1 for "temp", and more for attached ones.
+name -- the name, or NULL if there is none of that number.
+
+@sqlite3_db_readonly(db, schema) = readonly
+test if a database is read-only
+readonly -- 1 if it is read-only, 0 if it can be written, or -1 if there is no such database.
+
+@sqlite3_db_release_memory(db) = rc
+free as much of a connection's memory as possible
+
+@sqlite3_db_status(db, option, current, highest, reset) = rc
+get statistics of a connection
+option -- what to get: an SQLITE_DBSTATUS_ constant.
+current -- where to put the current value.
+highest -- where to put the highest value so far.
+
+@sqlite3_db_status64(db, option, current, highest, reset) = rc
+get statistics of a connection, as 64 bits
+option -- what to get: an SQLITE_DBSTATUS_ constant.
+current -- where to put the current value.
+highest -- where to put the highest value so far.
+
+@sqlite3_declare_vtab(db, sql) = rc
+give the columns of a virtual table
+sql -- a CREATE TABLE statement, UTF-8.
+
+@sqlite3_deserialize(db, schema, data, dataSize, bufferSize, flags) = rc
+use a database that is in memory
+data -- the contents of a database file. It must stay valid until the connection is closed.
+dataSize -- the size of the database in bytes.
+bufferSize -- the size of the memory at data, which may be larger, for the database to grow into.
+flags -- 0, or any of the SQLITE_DESERIALIZE_ constants. With SQLITE_DESERIALIZE_FREEONCLOSE data must come from
+  sqlite3_malloc64().
+
+@sqlite3_drop_modules(db, keep) = rc
+remove virtual table modules
+keep -- the names of the modules to keep, with a NULL after the last, or NULL to remove them all.
+
+@sqlite3_errcode(db) = rc
+get the last error code
+rc -- the result of the last call that failed.
+
+@sqlite3_errmsg(db) = message
+get the last error message
+db -- the connection, or NULL, which gives the message for "out of memory".
+message -- the message, UTF-8. Valid until the next call with this connection.
+
+@sqlite3_errmsg16(db) = message
+get the last error message, in UTF-16
+db -- the connection, or NULL, which gives the message for "out of memory".
+message -- the message, UTF-16. Valid until the next call with this connection.
+
+@sqlite3_error_offset(db) = offset
+get where in the SQL the last error is
+offset -- the offset in bytes into the UTF-8 SQL text, or -1 if the error is not at a place in it.
+
+@sqlite3_errstr(code) = message
+get the text for an error code
+code -- the error code.
+message -- the text in English, or NULL. Do not free it.
+
+@sqlite3_exec(db, sql, xRow, arg, errmsg) = rc
+run SQL statements
+sql -- one or more statements, UTF-8, with semicolons between them.
+xRow -- called for each row with arg, the number of columns, their texts and their names; anything but 0 stops with SQLITE_ABORT.
+  NULL if the rows are not wanted.
+errmsg -- where to put an error message, to be freed with sqlite3_free(), or NULL.
+
+@sqlite3_expanded_sql(stmt) = sql
+get the SQL of a statement with its parameters filled in
+sql -- the text, UTF-8, to be freed with sqlite3_free(), or NULL if there is no memory for it or it is too long.
+
+@sqlite3_extended_errcode(db) = rc
+get the last extended error code
+rc -- the extended result of the last call that failed.
+
+@sqlite3_extended_result_codes(db, on) = rc
+have functions return extended error codes
+on -- 1 to turn them on, 0 to turn them off.
+
+@sqlite3_file_control(db, schema, opcode, argument) = rc
+send a command to a database's file
+opcode -- an SQLITE_FCNTL_ constant.
+argument -- depends on the opcode.
+rc -- depends on the opcode. SQLITE_ERROR if there is no such database, SQLITE_NOTFOUND if the opcode is not known.
+
+@sqlite3_filename_database(filename) = name
+get the database's name from a file name of SQLite's
+name -- the name of the database file.
+
+@sqlite3_filename_journal(filename) = name
+get the rollback journal's name from a file name of SQLite's
+name -- the name of the rollback journal.
+
+@sqlite3_filename_wal(filename) = name
+get the write-ahead log's name from a file name of SQLite's
+name -- the name the write-ahead log would have.
+NOTE This SQLite is built without write-ahead logging, so there is no such file.
+
+@sqlite3_finalize(stmt) = rc
+free a prepared statement
+stmt -- the statement, or NULL, which does nothing. It is freed even if an error is returned.
+rc -- SQLITE_OK, or the error code of the statement's last run.
+
+@sqlite3_free(memory)
+free memory SQLite allocated
+memory -- the memory, from sqlite3_malloc() or a function that says so, or NULL, which does nothing.
+NOTE sqlite3_free is a macro for a library call. To pass it by name as a destructor, link with the link library.
+
+@sqlite3_free_filename(filename)
+free a file name
+filename -- the name, from sqlite3_create_filename(), or NULL, which does nothing.
+
+@sqlite3_free_table(table)
+free the result of sqlite3_get_table()
+table -- the table, from sqlite3_get_table(), or NULL.
+
+@sqlite3_get_autocommit(db) = autocommit
+test if a transaction is open
+autocommit -- 0 between BEGIN and COMMIT or ROLLBACK, otherwise not 0.
+
+@sqlite3_get_auxdata(ctx, argument) = data
+get what an SQL function saved about an argument
+argument -- the number of the argument. The first is 0.
+data -- the pointer given to sqlite3_set_auxdata(), or NULL if there is none any more.
+
+@sqlite3_get_clientdata(db, name) = data
+get a pointer attached to a connection
+name -- the name it was attached under. Case matters.
+data -- the pointer given to sqlite3_set_clientdata(), or NULL.
+
+@sqlite3_get_table(db, sql, tablePtr, rows, columns, errmsg) = rc
+run SQL and get the whole result as a table
+sql -- one or more statements, UTF-8.
+tablePtr -- where to put the table, to be freed with sqlite3_free_table().
+rows -- where to put the number of rows, not counting the names, or NULL.
+columns -- where to put the number of columns, or NULL.
+errmsg -- where to put an error message, to be freed with sqlite3_free(), or NULL.
+
+@sqlite3_hard_heap_limit64(nBytes) = oldLimit
+set a limit on SQLite's memory that is never exceeded
+nBytes -- the limit in bytes, 0 for none, or a negative number to leave it as it is.
+oldLimit -- the limit before the call.
+NOTE The limit is the library's: it applies to all programs together, and stays when the program that set it exits.
+
+@sqlite3_incomplete(sql) = missing
+find out what is missing from an SQL statement
+missing -- SQLITE_OK if the statement is complete, SQLITE_EMPTY if there is only space and comments, SQLITE_MISUSE if sql is NULL,
+  or another value if more is needed.
+
+@sqlite3_initialize() = rc
+initialize SQLite (not needed)
+NOTE The library does this itself before a program can call it.
+
+@sqlite3_interrupt(db)
+stop the statements that are running
+NOTE Another task may call this. The connection must not be closed meanwhile.
+
+@sqlite3_is_interrupted(db) = interrupted
+test if an interrupt is in effect
+interrupted -- 1 if sqlite3_interrupt() has been called and the statements have not all ended yet, otherwise 0.
+
+@sqlite3_keyword_check(word, nBytes) = keyword
+test if a word is an SQL keyword
+word -- the word, UTF-8.
+nBytes -- its length in bytes.
+keyword -- not 0 if it is a keyword.
+
+@sqlite3_keyword_count() = count
+get the number of SQL keywords
+count -- the number of keywords.
+
+@sqlite3_keyword_name(number, namePtr, nBytes) = rc
+get an SQL keyword
+number -- the number of the keyword. The first is 0.
+namePtr -- where to put the address of the keyword. It is not zero-terminated.
+nBytes -- where to put its length in bytes.
+rc -- SQLITE_OK, or SQLITE_ERROR if there is no such number.
+
+@sqlite3_last_insert_rowid(db) = row
+get the rowid of the last row inserted
+row -- the rowid, or 0 if none has been inserted with this connection.
+
+@sqlite3_libversion() = version
+get the version of SQLite as text
+version -- the version, such as "3.55.0".
+NOTE This is SQLite's version. The library's own is in SQLite3Base->lib_Version. sqlite3_version is a macro for this function.
+
+@sqlite3_libversion_number() = version
+get the version of SQLite as a number
+version -- the version, such as 3055000 for 3.55.0.
+
+@sqlite3_limit(db, limit, newValue) = oldValue
+get or set a limit of a connection
+limit -- which one: an SQLITE_LIMIT_ constant.
+newValue -- the new value, or a negative number to leave it as it is.
+oldValue -- the value before the call, or -1 if there is no such limit.
+NOTE Limits can only be lowered from what SQLite was compiled with. Here SQLITE_LIMIT_EXPR_DEPTH is 200 and
+  SQLITE_LIMIT_COMPOUND_SELECT is 50.
+
+@sqlite3_log(code, format, ...)
+write to SQLite's error log
+code -- the error code.
+format -- the message, with the arguments it needs, as for sqlite3_mprintf().
+NOTE The library does not set up an error log, and refuses the sqlite3_config() option for it, so this has no effect.
+
+@sqlite3_malloc(nBytes) = memory
+allocate memory
+nBytes -- the number of bytes.
+memory -- the memory, aligned to 8 bytes, or NULL. Free it with sqlite3_free().
+NOTE Memory not freed when the program exits stays allocated until the library is expunged.
+
+@sqlite3_malloc64(nBytes) = memory
+allocate memory, with a 64-bit size
+nBytes -- the number of bytes.
+memory -- the memory, aligned to 8 bytes, or NULL. Free it with sqlite3_free().
+NOTE Memory not freed when the program exits stays allocated until the library is expunged.
+
+@sqlite3_memory_highwater(reset) = nBytes
+get the most memory SQLite has had allocated
+nBytes -- the largest value sqlite3_memory_used() has had.
+NOTE This counts the memory of all programs that use the library.
+
+@sqlite3_memory_used() = nBytes
+get how much memory SQLite has allocated
+nBytes -- the number of bytes allocated now.
+NOTE This counts the memory of all programs that use the library.
+
+@sqlite3_mprintf(format, ...) = text
+format text into new memory
+format -- the format, as for printf(), with SQLite's %q, %Q, %w and %z.
+text -- the text, zero-terminated, to be freed with sqlite3_free(), or NULL if there is no memory.
+NOTE Floating point arguments are doubles in the IEEE format, and 64-bit ones need %lld.
+
+@sqlite3_msize(memory) = nBytes
+get the size of allocated memory
+memory -- memory from sqlite3_malloc() or a function that uses it, or NULL.
+nBytes -- the size, at least what was asked for, or 0 for NULL.
+
+@sqlite3_mutex_alloc(type) = mutex
+get a mutex
+type -- SQLITE_MUTEX_FAST or SQLITE_MUTEX_RECURSIVE for a new one, or one of the SQLITE_MUTEX_STATIC_ constants for one that exists.
+mutex -- the mutex, or NULL. Free a new one with sqlite3_mutex_free().
+NOTE The static mutexes are shared by all programs that use the library, SQLITE_MUTEX_STATIC_APP1 to _APP3 too. A program can use
+  exec.library's semaphores instead.
+
+@sqlite3_mutex_enter(mutex)
+hold a mutex, waiting for it if necessary
+
+@sqlite3_mutex_free(mutex)
+free a mutex
+mutex -- the mutex, one that sqlite3_mutex_alloc() made new and nobody holds.
+
+@sqlite3_mutex_leave(mutex)
+give up a mutex
+
+@sqlite3_mutex_try(mutex) = rc
+hold a mutex if nobody else does
+rc -- SQLITE_OK if the caller has it now, or SQLITE_BUSY.
+
+@sqlite3_next_stmt(db, stmt) = nextStmt
+go through the prepared statements of a connection
+stmt -- the statement to go on from, or NULL for the first.
+nextStmt -- the next statement, or NULL if there are no more.
+
+@sqlite3_open(name, dbPtr) = rc
+open a database
+name -- the file's name, or ":memory:" for a database in memory, or "" for a temporary one. A name is an AmigaDOS path. The
+  file is created if it is not there.
+dbPtr -- where to put the connection. Close it with sqlite3_close() even if an error is returned, unless it is NULL.
+NOTE ":memory:" is not taken for an AmigaDOS name.
+NOTE The file is held with an exclusive lock while it is open. SQLITE_BUSY means that a program that does not use the library has it
+  open.
+NOTE Every process should open the library for itself: a connection is dropped when the task that opened its library base has gone.
+
+@sqlite3_open16(name, dbPtr) = rc
+open a database, with its name in UTF-16
+name -- the file's name, UTF-16. The text is converted to UTF-8, and AmigaDOS is given that.
+dbPtr -- where to put the connection. Close it with sqlite3_close() even if an error is returned, unless it is NULL.
+NOTE See sqlite3_open().
+
+@sqlite3_open_v2(name, dbPtr, flags, vfs) = rc
+open a database, with options
+name -- the file's name, or ":memory:", or "", or a URI if SQLITE_OPEN_URI is set.
+dbPtr -- where to put the connection. Close it with sqlite3_close() even if an error is returned, unless it is NULL.
+flags -- SQLITE_OPEN_READONLY, SQLITE_OPEN_READWRITE, or SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, with other SQLITE_OPEN_
+  constants.
+vfs -- the name of the VFS, or NULL for the usual one, which is "amiga".
+NOTE A database opened with SQLITE_OPEN_READONLY is held with a shared lock, so other programs can read the file too.
+NOTE See sqlite3_open() for the rest.
+
+@sqlite3_overload_function(db, name, nArgs) = rc
+make sure there is a function for virtual tables to replace
+name -- the function's name, UTF-8.
+nArgs -- the number of its arguments.
+
+@sqlite3_prepare(db, sql, nBytes, stmtPtr, tail) = rc
+prepare a statement (old form)
+sql -- the SQL, UTF-8.
+nBytes -- the most bytes to read, or a negative number to read up to the zero.
+stmtPtr -- where to put the statement, to be freed with sqlite3_finalize(). It gets NULL if there is an error or no statement.
+tail -- where to put the address of what follows the first statement, or NULL.
+NOTE Use sqlite3_prepare_v2() in new programs.
+
+@sqlite3_prepare16(db, sql16, nBytes, stmtPtr, tail) = rc
+prepare a UTF-16 statement (old form)
+sql16 -- the SQL, UTF-16.
+nBytes -- the most bytes to read, or a negative number to read up to the zero.
+stmtPtr -- where to put the statement, to be freed with sqlite3_finalize(). It gets NULL if there is an error or no statement.
+tail -- where to put the address of what follows the first statement, or NULL.
+NOTE Use sqlite3_prepare16_v2() in new programs.
+
+@sqlite3_prepare16_v2(db, sql16, nBytes, stmtPtr, tail) = rc
+prepare a UTF-16 statement
+sql16 -- the SQL, UTF-16.
+nBytes -- the most bytes to read, or a negative number to read up to the zero.
+stmtPtr -- where to put the statement, to be freed with sqlite3_finalize(). It gets NULL if there is an error or no statement.
+tail -- where to put the address of what follows the first statement, or NULL.
+
+@sqlite3_prepare16_v3(db, sql16, nBytes, flags, stmtPtr, tail) = rc
+prepare a UTF-16 statement, with options
+sql16 -- the SQL, UTF-16.
+nBytes -- the most bytes to read, or a negative number to read up to the zero.
+flags -- 0, or any of the SQLITE_PREPARE_ constants.
+stmtPtr -- where to put the statement, to be freed with sqlite3_finalize(). It gets NULL if there is an error or no statement.
+tail -- where to put the address of what follows the first statement, or NULL.
+
+@sqlite3_prepare_v2(db, sql, nBytes, stmtPtr, tail) = rc
+prepare a statement
+sql -- the SQL, UTF-8.
+nBytes -- the most bytes to read, or a negative number to read up to the zero.
+stmtPtr -- where to put the statement, to be freed with sqlite3_finalize(). It gets NULL if there is an error or no statement.
+tail -- where to put the address of what follows the first statement, or NULL.
+
+@sqlite3_prepare_v3(db, sql, nBytes, flags, stmtPtr, tail) = rc
+prepare a statement, with options
+sql -- the SQL, UTF-8.
+nBytes -- the most bytes to read, or a negative number to read up to the zero.
+flags -- 0, or any of the SQLITE_PREPARE_ constants.
+stmtPtr -- where to put the statement, to be freed with sqlite3_finalize(). It gets NULL if there is an error or no statement.
+tail -- where to put the address of what follows the first statement, or NULL.
+
+@sqlite3_progress_handler(db, steps, xProgress, arg)
+set a callback to be called during long statements
+steps -- about how many virtual machine instructions to run between calls. Less than 1 removes the callback.
+xProgress -- called with arg; anything but 0 stops the statement with SQLITE_INTERRUPT. NULL removes the callback.
+NOTE A good place to check for Ctrl-C with CheckSignal(), or for a message from a window.
+
+@sqlite3_randomness(nBytes, buffer)
+get random bytes
+nBytes -- the number of bytes wanted. Less than 1 starts the generator afresh.
+buffer -- where to put them. NULL starts the generator afresh.
+NOTE The Amiga has no good source of random numbers to start the generator from. Do not make keys or passwords with this.
+
+@sqlite3_realloc(memory, nBytes) = newMemory
+change the size of allocated memory
+memory -- the memory, or NULL to allocate some.
+nBytes -- the new size. 0 or less frees the memory.
+newMemory -- the memory, which may have moved, or NULL. If there is not enough, the old memory is still allocated.
+
+@sqlite3_realloc64(memory, nBytes) = newMemory
+change the size of allocated memory, with a 64-bit size
+memory -- the memory, or NULL to allocate some.
+nBytes -- the new size. 0 frees the memory.
+newMemory -- the memory, which may have moved, or NULL. If there is not enough, the old memory is still allocated.
+
+@sqlite3_release_memory(nBytes) = freed
+free memory of all connections (has no effect)
+nBytes -- the number of bytes to try to free.
+freed -- 0, always.
+NOTE This SQLite is built without SQLITE_ENABLE_MEMORY_MANAGEMENT. Use sqlite3_db_release_memory().
+
+@sqlite3_reset(stmt) = rc
+make a statement ready to run again
+stmt -- the statement, or NULL, which does nothing. Its parameters keep their values.
+rc -- SQLITE_OK, or the error code of the statement's last run.
+
+@sqlite3_result_blob(ctx, data, nBytes, xDel)
+return a BLOB from an SQL function
+data -- the bytes, or NULL to return NULL.
+nBytes -- the number of bytes.
+
+@sqlite3_result_blob64(ctx, data, nBytes, xDel)
+return a BLOB from an SQL function, with a 64-bit size
+data -- the bytes, or NULL to return NULL.
+nBytes -- the number of bytes.
+
+@sqlite3_result_double(ctx, number)
+return a floating point number from an SQL function
+number -- the number.
+
+@sqlite3_result_error(ctx, message, nBytes)
+make an SQL function fail with a message
+message -- the message, UTF-8. SQLite copies it.
+nBytes -- its length in bytes, or a negative number if it is zero-terminated.
+
+@sqlite3_result_error16(ctx, message, nBytes)
+make an SQL function fail with a UTF-16 message
+message -- the message, UTF-16. SQLite copies it.
+nBytes -- its length in bytes, or a negative number if it is zero-terminated.
+
+@sqlite3_result_error_code(ctx, code)
+make an SQL function fail with an error code
+code -- the error code. Call this after sqlite3_result_error(), which sets SQLITE_ERROR.
+
+@sqlite3_result_error_nomem(ctx)
+make an SQL function fail for lack of memory
+
+@sqlite3_result_error_toobig(ctx)
+make an SQL function fail because something is too long
+
+@sqlite3_result_int(ctx, number)
+return a 32-bit integer from an SQL function
+number -- the number.
+
+@sqlite3_result_int64(ctx, number)
+return a 64-bit integer from an SQL function
+number -- the number.
+
+@sqlite3_result_null(ctx)
+return NULL from an SQL function
+
+@sqlite3_result_pointer(ctx, pointer, type, xDel)
+return a pointer from an SQL function
+pointer -- the pointer. SQL sees NULL.
+type -- a string that says what it points to, which sqlite3_value_pointer() must give too. It must stay valid: use a string
+  constant.
+xDel -- called with the pointer when SQLite no longer needs it, or NULL.
+
+@sqlite3_result_str(ctx, str, how)
+return a dynamic string from an SQL function
+how -- SQLITE_COPY to leave the string as it is, SQLITE_XFER to take its text and leave it empty, or SQLITE_FINISH to free it too.
+
+@sqlite3_result_subtype(ctx, subtype)
+set the subtype of an SQL function's result
+subtype -- the subtype. Only the lower 8 bits are kept.
+
+@sqlite3_result_text(ctx, text, nBytes, xDel)
+return UTF-8 text from an SQL function
+text -- the text, or NULL to return NULL.
+nBytes -- its length in bytes, or a negative number if it is zero-terminated.
+
+@sqlite3_result_text16(ctx, text, nBytes, xDel)
+return UTF-16 text from an SQL function
+text -- the text, big-endian unless it starts with a byte order mark, or NULL to return NULL.
+nBytes -- its length in bytes, or a negative number if it is zero-terminated.
+
+@sqlite3_result_text16be(ctx, text, nBytes, xDel)
+return big-endian UTF-16 text from an SQL function
+text -- the text, or NULL to return NULL.
+nBytes -- its length in bytes, or a negative number if it is zero-terminated.
+
+@sqlite3_result_text16le(ctx, text, nBytes, xDel)
+return little-endian UTF-16 text from an SQL function
+text -- the text, or NULL to return NULL.
+nBytes -- its length in bytes, or a negative number if it is zero-terminated.
+
+@sqlite3_result_text64(ctx, text, nBytes, xDel, encoding)
+return text in a given encoding from an SQL function
+text -- the text, or NULL to return NULL.
+nBytes -- its length in bytes.
+encoding -- SQLITE_UTF8, SQLITE_UTF8_ZT, SQLITE_UTF16, SQLITE_UTF16BE or SQLITE_UTF16LE.
+
+@sqlite3_result_value(ctx, value)
+return a copy of an SQL value from an SQL function
+
+@sqlite3_result_zeroblob(ctx, nBytes)
+return a BLOB full of zeros from an SQL function
+nBytes -- the size.
+
+@sqlite3_result_zeroblob64(ctx, nBytes) = rc
+return a BLOB full of zeros, with a 64-bit size
+nBytes -- the size.
+rc -- SQLITE_OK, or SQLITE_TOOBIG.
+
+@sqlite3_rollback_hook(db, xRollback, arg) = oldArg
+set a callback for every rollback
+xRollback -- called with arg after each rollback. NULL removes the callback.
+oldArg -- the arg of the previous callback, or NULL.
+
+@sqlite3_serialize(db, schema, sizePtr, flags) = data
+get a copy of a database as it would be on disk
+sizePtr -- where to put the size of the database in bytes, or NULL.
+flags -- 0, or SQLITE_SERIALIZE_NOCOPY to get the memory SQLite itself uses, if there is any.
+data -- the contents, to be freed with sqlite3_free() unless SQLITE_SERIALIZE_NOCOPY was given, or NULL.
+NOTE The copy is one block of memory as large as the database.
+
+@sqlite3_set_authorizer(db, xAuth, arg) = rc
+set a callback that decides what SQL may do
+xAuth -- called while SQL is prepared with arg, the action (such as SQLITE_INSERT) and four strings that depend on it; returns
+  SQLITE_OK, SQLITE_DENY or SQLITE_IGNORE. NULL removes the callback.
+
+@sqlite3_set_auxdata(ctx, argument, data, xDel)
+save something about an SQL function's argument
+argument -- the number of the argument. The first is 0.
+data -- the pointer to save. sqlite3_get_auxdata() returns it.
+xDel -- called with data when SQLite no longer needs it, which may be before this returns, or NULL.
+
+@sqlite3_set_clientdata(db, name, data, xDestroy) = rc
+attach a pointer to a connection
+name -- the name to attach it under. Case matters.
+data -- the pointer, or NULL to remove the one with this name.
+
+@sqlite3_set_errmsg(db, code, message) = rc
+set the error a connection reports
+code -- the error code.
+message -- the message, UTF-8, or NULL for the usual one for the code.
+
+@sqlite3_set_last_insert_rowid(db, row)
+set what sqlite3_last_insert_rowid() returns
+row -- the rowid.
+
+@sqlite3_setlk_timeout(db, ms, flags) = rc
+set how long to wait for write-ahead log locks (has no effect)
+ms -- the number of milliseconds, 0 not to wait, or -1 to wait for ever.
+flags -- 0, or SQLITE_SETLK_BLOCK_ON_CONNECT.
+rc -- SQLITE_OK, or SQLITE_RANGE if ms is less than -1.
+NOTE This SQLite is built without write-ahead logging, so there are no such locks. Use sqlite3_busy_timeout().
+
+@sqlite3_shutdown() = rc
+shut SQLite down (has no effect)
+rc -- SQLITE_OK, always.
+NOTE Other programs may be using SQLite. The library shuts it down when it is expunged.
+
+@sqlite3_sleep(ms) = slept
+wait for some time
+ms -- the number of milliseconds.
+slept -- the number of milliseconds asked of the system.
+NOTE This is dos.library's Delay(): the time is rounded up to whole ticks of 1/50 second, and at least one.
+
+@sqlite3_snprintf(size, buffer, format, ...) = result
+format text into a buffer
+size -- the size of the buffer in bytes. The zero at the end has to fit too.
+buffer -- where to put the text.
+format -- the format, as for printf(), with SQLite's %q, %Q, %w and %z.
+result -- buffer.
+NOTE Unlike with snprintf(), the size comes first.
+NOTE Floating point arguments are doubles in the IEEE format, and 64-bit ones need %lld.
+
+@sqlite3_soft_heap_limit64(nBytes) = oldLimit
+set a limit on SQLite's memory that it tries to keep to
+nBytes -- the limit in bytes, 0 for none, or a negative number to leave it as it is.
+oldLimit -- the limit before the call.
+NOTE The limit is the library's: it applies to all programs together, and stays when the program that set it exits.
+
+@sqlite3_sourceid() = id
+get the exact version of SQLite's source
+id -- the date, time and hash of the source.
+
+@sqlite3_sql(stmt) = sql
+get the SQL a statement was prepared from
+sql -- the text, UTF-8. It belongs to the statement.
+
+@sqlite3_status(option, current, highest, reset) = rc
+get statistics of the library
+option -- what to get: an SQLITE_STATUS_ constant.
+current -- where to put the current value.
+highest -- where to put the highest value so far.
+NOTE The values are for all programs that use the library together.
+
+@sqlite3_status64(option, current, highest, reset) = rc
+get statistics of the library, as 64 bits
+option -- what to get: an SQLITE_STATUS_ constant.
+current -- where to put the current value.
+highest -- where to put the highest value so far.
+NOTE The values are for all programs that use the library together.
+
+@sqlite3_step(stmt) = rc
+run a statement up to its next row
+rc -- SQLITE_ROW if there is a row, SQLITE_DONE when the statement is finished, or an error code. SQLITE_BUSY means that the
+  database is locked.
+
+@sqlite3_stmt_busy(stmt) = busy
+test if a statement has been started and not reset
+busy -- not 0 if it has been stepped, but neither run to the end nor reset.
+
+@sqlite3_stmt_explain(stmt, mode) = rc
+turn a statement into an EXPLAIN, or back
+mode -- 0 for the statement itself, 1 for EXPLAIN, 2 for EXPLAIN QUERY PLAN.
+
+@sqlite3_stmt_isexplain(stmt) = mode
+test if a statement is an EXPLAIN
+mode -- 1 for EXPLAIN, 2 for EXPLAIN QUERY PLAN, or 0.
+
+@sqlite3_stmt_readonly(stmt) = readonly
+test if a statement leaves the database unchanged
+readonly -- not 0 if it does not write to the database file itself.
+
+@sqlite3_stmt_status(stmt, option, reset) = count
+get a counter of a statement
+option -- which one: an SQLITE_STMTSTATUS_ constant.
+reset -- not 0 to set the counter to 0 afterwards.
+count -- the counter's value.
+
+@sqlite3_str_append(str, text, nBytes)
+add text to a dynamic string
+text -- the text.
+nBytes -- the number of bytes to add. Not negative.
+
+@sqlite3_str_appendall(str, text)
+add a zero-terminated string to a dynamic string
+text -- the text, zero-terminated.
+
+@sqlite3_str_appendchar(str, count, character)
+add a character to a dynamic string
+count -- how many times to add it.
+character -- the character.
+
+@sqlite3_str_appendf(str, format, ...)
+add formatted text to a dynamic string
+format -- the format, as for sqlite3_mprintf().
+
+@sqlite3_str_errcode(str) = rc
+get the error state of a dynamic string
+rc -- SQLITE_OK, SQLITE_NOMEM or SQLITE_TOOBIG.
+
+@sqlite3_str_finish(str) = text
+free a dynamic string and get its text
+text -- the text, zero-terminated, to be freed with sqlite3_free(), or NULL if it is empty or there was an error.
+
+@sqlite3_str_free(str)
+free a dynamic string and its text
+str -- the dynamic string, or NULL, which does nothing.
+
+@sqlite3_str_length(str) = nBytes
+get the length of a dynamic string
+nBytes -- the length in bytes, without the zero at the end.
+
+@sqlite3_str_new(db) = str
+make a dynamic string
+db -- a connection, whose limit for the length of strings applies, or NULL.
+str -- the dynamic string, never NULL. Free it with sqlite3_str_finish() or sqlite3_str_free().
+
+@sqlite3_str_reset(str)
+make a dynamic string empty
+
+@sqlite3_str_truncate(str, nBytes)
+shorten a dynamic string
+nBytes -- the length to cut it to. Nothing happens if it is not longer.
+
+@sqlite3_str_value(str) = text
+get the text of a dynamic string
+text -- the text, zero-terminated, or NULL if it is empty. Valid until the string is changed.
+
+@sqlite3_str_vappendf(str, format, args)
+add formatted text to a dynamic string, from a va_list
+format -- the format, as for sqlite3_mprintf().
+args -- the arguments for the format.
+
+@sqlite3_strglob(pattern, text) = different
+match text with a GLOB pattern
+pattern -- the pattern, as for SQL's GLOB: "*", "?" and "[...]". Not an AmigaDOS pattern.
+text -- the text.
+different -- 0 if it matches.
+
+@sqlite3_stricmp(text1, text2) = order
+compare two strings regardless of case
+text1 -- the first string.
+text2 -- the second string.
+order -- a negative number, 0 or a positive number. Only the letters A to Z are compared regardless of case.
+
+@sqlite3_strlike(pattern, text, escape) = different
+match text with a LIKE pattern
+pattern -- the pattern, as for SQL's LIKE: "%" and "_".
+text -- the text.
+escape -- the escape character, or 0 for none.
+different -- 0 if it matches.
+
+@sqlite3_strnicmp(text1, text2, nBytes) = order
+compare the start of two strings regardless of case
+text1 -- the first string.
+text2 -- the second string.
+nBytes -- the most bytes to compare.
+order -- a negative number, 0 or a positive number. Only the letters A to Z are compared regardless of case.
+
+@sqlite3_system_errno(db) = error
+get the operating system's error number (always 0)
+error -- 0. The library does not pass on the number IoErr() gives.
+
+@sqlite3_table_column_metadata(db, schema, table, columnName, type, collation, notNull, primaryKey, autoinc) = rc
+get what is known about a column of a table
+schema -- the name of the database, or NULL to look in all of them.
+table -- the table's name.
+columnName -- the column's name, or NULL to test only if the table exists.
+type -- where to put the declared type, or NULL.
+collation -- where to put the name of the collating sequence, or NULL.
+notNull -- where to put 1 if the column is NOT NULL, otherwise 0; or NULL.
+primaryKey -- where to put 1 if the column is part of the primary key, otherwise 0; or NULL.
+autoinc -- where to put 1 if the column is AUTOINCREMENT, otherwise 0; or NULL.
+rc -- SQLITE_OK, or SQLITE_ERROR if there is no such column or table, or another error code.
+
+@sqlite3_threadsafe() = threadsafe
+test if SQLite can be used by several tasks
+threadsafe -- 1: a connection can be used by several tasks.
+
+@sqlite3_total_changes(db) = rows
+get the number of rows changed since a connection was opened
+rows -- the number of rows inserted, updated and deleted.
+
+@sqlite3_total_changes64(db) = rows
+get the number of rows changed since opening, as 64 bits
+rows -- the number of rows inserted, updated and deleted.
+
+@sqlite3_trace_v2(db, mask, xTrace, arg) = rc
+set a callback that follows statements as they run
+mask -- what to call it for: any of the SQLITE_TRACE_ constants. 0 removes the callback.
+xTrace -- called with the SQLITE_TRACE_ constant, arg and two pointers that depend on it. It should return 0. NULL removes the
+  callback.
+
+@sqlite3_txn_state(db, schema) = state
+get the state of a connection's transaction
+schema -- the name of the database, or NULL for the highest state of them all.
+state -- SQLITE_TXN_NONE, SQLITE_TXN_READ or SQLITE_TXN_WRITE, or -1 if there is no such database.
+
+@sqlite3_update_hook(db, xUpdate, arg) = oldArg
+set a callback for every row changed
+xUpdate -- called with arg, SQLITE_INSERT, SQLITE_UPDATE or SQLITE_DELETE, the names of the database and the table, and the rowid.
+  NULL removes the callback.
+oldArg -- the arg of the previous callback, or NULL.
+NOTE The rowid, a 64-bit integer, is on the stack as two longwords, the high one first.
+
+@sqlite3_uri_boolean(filename, name, defaultValue) = value
+get a yes or no from a file name's URI parameters
+name -- the parameter's name.
+defaultValue -- what to return if there is no such parameter or its value is neither.
+value -- 1 for "yes", "on", "true" or a number that is not 0; 0 for the opposites; or 0 or 1 as defaultValue says.
+
+@sqlite3_uri_int64(filename, name, defaultValue) = value
+get a number from a file name's URI parameters
+name -- the parameter's name.
+defaultValue -- what to return if there is no such parameter or it is not a number.
+value -- the number.
+
+@sqlite3_uri_key(filename, number) = name
+list the names of a file name's URI parameters
+number -- the number of the parameter. The first is 0.
+name -- the parameter's name, or NULL if there is none of that number.
+
+@sqlite3_uri_parameter(filename, name) = value
+get a URI parameter of a file name
+name -- the parameter's name.
+value -- its value, "" if it has none, or NULL if there is no such parameter.
+
+@sqlite3_user_data(ctx) = arg
+get the pointer an SQL function was defined with
+arg -- the pointer that was given to sqlite3_create_function() or its variant.
+
+@sqlite3_value_blob(value) = data
+get an SQL value as a BLOB
+data -- the bytes, or NULL if the value is NULL or empty. Valid until the value is converted.
+
+@sqlite3_value_bytes(value) = nBytes
+get the size of a value's BLOB or UTF-8 text
+nBytes -- the size in bytes, without the zero at the end.
+
+@sqlite3_value_bytes16(value) = nBytes
+get the size of a value's UTF-16 text
+nBytes -- the size in bytes, without the zero at the end.
+
+@sqlite3_value_double(value) = number
+get an SQL value as a floating point number
+number -- the number, converted if the value is of another type.
+
+@sqlite3_value_dup(value) = copy
+copy an SQL value
+copy -- a protected copy, to be freed with sqlite3_value_free(), or NULL if value is NULL or there is no memory.
+
+@sqlite3_value_encoding(value) = encoding
+get the encoding a value's text is held in
+encoding -- SQLITE_UTF8, SQLITE_UTF16BE or SQLITE_UTF16LE.
+
+@sqlite3_value_free(value)
+free a copied SQL value
+value -- the value, from sqlite3_value_dup(), or NULL, which does nothing.
+
+@sqlite3_value_frombind(value) = bound
+test if a value came from a parameter
+bound -- not 0 if it came from one of the sqlite3_bind_ functions.
+
+@sqlite3_value_int(value) = number
+get an SQL value as a 32-bit integer
+number -- the number, converted if the value is of another type. A larger integer loses its upper bits.
+
+@sqlite3_value_int64(value) = number
+get an SQL value as a 64-bit integer
+number -- the number, converted if the value is of another type.
+
+@sqlite3_value_nochange(value) = unchanged
+test if an UPDATE of a virtual table leaves a column alone
+unchanged -- not 0 if the column is not changed. Only useful in the xUpdate method.
+
+@sqlite3_value_numeric_type(value) = type
+get the type of a value, taking text that is a number for one
+type -- SQLITE_INTEGER, SQLITE_FLOAT, SQLITE_TEXT, SQLITE_BLOB or SQLITE_NULL.
+
+@sqlite3_value_pointer(value, type) = pointer
+get the pointer in a value
+type -- the string that was given with the pointer. It must be the same text.
+pointer -- the pointer, or NULL if the value has none or its type is another.
+
+@sqlite3_value_subtype(value) = subtype
+get the subtype of a value
+subtype -- what the function that returned the value gave sqlite3_result_subtype(), or 0.
+
+@sqlite3_value_text(value) = text
+get an SQL value as UTF-8 text
+text -- the text, zero-terminated, or NULL if the value is NULL. Valid until the value is converted.
+
+@sqlite3_value_text16(value) = text
+get an SQL value as UTF-16 text
+text -- the text, zero-terminated and big-endian, or NULL if the value is NULL. Valid until the value is converted.
+
+@sqlite3_value_text16be(value) = text
+get an SQL value as big-endian UTF-16 text
+text -- the text, zero-terminated, or NULL if the value is NULL. Valid until the value is converted.
+
+@sqlite3_value_text16le(value) = text
+get an SQL value as little-endian UTF-16 text
+text -- the text, zero-terminated, or NULL if the value is NULL. Valid until the value is converted.
+
+@sqlite3_value_type(value) = type
+get the type of an SQL value
+type -- SQLITE_INTEGER, SQLITE_FLOAT, SQLITE_TEXT, SQLITE_BLOB or SQLITE_NULL.
+
+@sqlite3_vfs_find(name) = vfs
+find a VFS
+name -- its name, or NULL for the usual one.
+vfs -- the VFS, or NULL if there is none of that name.
+NOTE The library's own is called "amiga". The structure is shared by all programs: do not change it. The library does not export
+  sqlite3_vfs_register().
+
+@sqlite3_vmprintf(format, args) = text
+format text into new memory, from a va_list
+format -- the format, as for sqlite3_mprintf().
+args -- the arguments for the format.
+text -- the text, zero-terminated, to be freed with sqlite3_free(), or NULL if there is no memory.
+
+@sqlite3_vsnprintf(size, buffer, format, args) = result
+format text into a buffer, from a va_list
+size -- the size of the buffer in bytes. The zero at the end has to fit too.
+buffer -- where to put the text.
+format -- the format, as for sqlite3_mprintf().
+args -- the arguments for the format.
+result -- buffer.
+
+@sqlite3_vtab_collation(info, constraint) = name
+get the collating sequence a constraint uses
+constraint -- the number of the constraint in aConstraint[].
+name -- the name of the collating sequence.
+
+@sqlite3_vtab_config(db, option, ...) = rc
+configure a virtual table
+db -- the connection passed to the xCreate or xConnect method that calls this.
+option -- an SQLITE_VTAB_ constant. SQLITE_VTAB_CONSTRAINT_SUPPORT takes an int after it.
+
+@sqlite3_vtab_distinct(info) = order
+find out what order a virtual table's rows must be in
+order -- 0 to 3, see above.
+
+@sqlite3_vtab_in(info, constraint, handle) = possible
+have an IN constraint passed all at once
+constraint -- the number of the constraint in aConstraint[].
+handle -- 1 to have all values at once, 0 to have them one by one, or -1 only to ask.
+possible -- not 0 if it is an IN that can be passed all at once.
+
+@sqlite3_vtab_in_first(list, valuePtr) = rc
+get the first value of an IN constraint
+list -- the argument of the xFilter method that stands for the list.
+valuePtr -- where to put the value.
+rc -- SQLITE_OK, or SQLITE_DONE if there are no values, or an error code.
+
+@sqlite3_vtab_in_next(list, valuePtr) = rc
+get the next value of an IN constraint
+list -- the argument of the xFilter method that stands for the list.
+valuePtr -- where to put the value.
+rc -- SQLITE_OK, or SQLITE_DONE if there are no more values, or an error code.
+
+@sqlite3_vtab_nochange(ctx) = unchanged
+test if a virtual table's column is not needed
+ctx -- the context passed to the xColumn method.
+unchanged -- not 0 if the column is read for an UPDATE that does not change it.
+
+@sqlite3_vtab_on_conflict(db) = mode
+find out what an UPDATE of a virtual table does on a conflict
+db -- the connection. Only in the xUpdate method.
+mode -- SQLITE_ROLLBACK, SQLITE_IGNORE, SQLITE_FAIL, SQLITE_ABORT or SQLITE_REPLACE.
+
+@sqlite3_vtab_rhs_value(info, constraint, valuePtr) = rc
+get the value a constraint compares with
+constraint -- the number of the constraint in aConstraint[].
+valuePtr -- where to put the value.
+rc -- SQLITE_OK, or SQLITE_NOTFOUND if the value is not known yet, or an error code.
+
+@sqlite3_wal_autocheckpoint(db, frames) = rc
+set how often to checkpoint the write-ahead log (has no effect)
+frames -- the number of frames in the log that starts a checkpoint.
+rc -- SQLITE_OK, always.
+NOTE This SQLite is built without write-ahead logging.
+
+@sqlite3_wal_checkpoint(db, schema) = rc
+checkpoint the write-ahead log (has no effect)
+schema -- the name of the database, or NULL for all of them.
+rc -- SQLITE_OK, always.
+NOTE This SQLite is built without write-ahead logging.
+
+@sqlite3_wal_checkpoint_v2(db, schema, mode, logFrames, doneFrames) = rc
+checkpoint the write-ahead log, with options (has no effect)
+schema -- the name of the database, or NULL for all of them.
+mode -- an SQLITE_CHECKPOINT_ constant.
+logFrames -- where the size of the log would be put, or NULL. Not written to.
+doneFrames -- where the number of frames copied would be put, or NULL. Not written to.
+rc -- SQLITE_OK, always.
+NOTE This SQLite is built without write-ahead logging.
+
+@sqlite3_wal_hook(db, xWal, arg) = oldArg
+set a callback for commits to the write-ahead log (has no effect)
+xWal -- never called.
+oldArg -- NULL, always.
+NOTE This SQLite is built without write-ahead logging. Use sqlite3_commit_hook().

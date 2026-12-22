@@ -38,6 +38,9 @@ Writing programs
   Developer/examples/notes.c is a small complete program, with the command
   that builds it.
 
+  Developer/autodocs/sqlite3.doc describes every function, in the standard
+  autodoc format. Its --background-- page is the place to start.
+
   Developer/sfd/sqlite3.sfd describes the interface, for other compilers.
   Developer/include/lvo has the offsets for assembler, and clib/ the prototypes
   for stubs made from the SFD: compile those with SQLITE3_BUILD_STUBS defined.
