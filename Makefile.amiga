@@ -1,5 +1,6 @@
 # Amiga build with the native cross compiler. The host tests are in Makefile.
-TOOLCHAIN ?= /opt/m68k-amigaos-gcc-16.2
+# The second is where the amiga-dev image (ghcr.io/sidick/amiga-dev) has it.
+TOOLCHAIN ?= $(firstword $(wildcard /opt/m68k-amigaos-gcc-16.2 /opt/amiga-16.2) /opt/m68k-amigaos-gcc-16.2)
 CC        = $(TOOLCHAIN)/bin/m68k-amigaos-gcc
 SIZE      = $(TOOLCHAIN)/bin/m68k-amigaos-size
 SQLITE    = third_party/sqlite
@@ -159,20 +160,32 @@ $(B)/sqlite3: $(B)/shell_lib.o $(B)/lib_glue.o $(B)/compat.o $(B)/softfloat.o $(
 	$(SIZE) $@
 
 # ---- the release archive ---------------------------------------------------------------------------
-# make -f Makefile.amiga dist: build/dist/sqlite3.library-<version>.zip: a drawer with the files to
-# copy onto a disk (Libs/, C/) and the developer files (headers, link library, SFD) under Developer/. The interface
-# must be the one in interface/sqlite3.sfd. A run that stops leaves no archive.
+# make -f Makefile.amiga dist: build/dist/sqlite3_library.lha, with its Aminet .readme beside it: a drawer
+# with the files to copy onto a disk (Libs/, C/) and the developer files (headers, link library, SFD) under Developer/.
+# The interface must be the one in interface/sqlite3.sfd. A run that stops leaves no archive.
 LIBVER  := $(shell sed -n 's/^\#define LIB_VERSION  *//p' src/version.h).$(shell sed -n 's/^\#define LIB_REVISION *//p' src/version.h)
 DISTNAME = sqlite3.library-$(LIBVER)
 DISTDIR  = build/dist/$(DISTNAME)
-DISTZIP  = build/dist/$(DISTNAME).zip
+DISTLHA  = build/dist/sqlite3_library.lha
+DISTREADME = release/sqlite3_library.readme
+# Homebrew's and Ubuntu's lha is Lhasa, which cannot make archives. Without LHa for UNIX on the path, a pinned commit of
+# it is built (the one in the amiga-dev image; needs git, autoconf and automake).
+LHA_REPO   = https://github.com/jca02266/lha.git
+LHA_COMMIT = a1df017f297c4092dfab1deaf76340d014b765c7
+LHA       ?= $(if $(findstring LHa for UNIX,$(shell lha --version 2>&1)),lha,build/tools/lha)
 DISTHEADERS = inline/sqlite3.h inline/sqlite3_macros.h inline/sqlite3_vbcc.h proto/sqlite3.h clib/sqlite3_protos.h lvo/sqlite3_lib.i
 STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
 
 .PHONY: dist dist-remove test-dist
 dist-remove:
-	rm -rf $(DISTDIR) $(DISTZIP)
-dist: dist-remove $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt examples/notes.c
+	rm -rf build/dist
+build/tools/lha:
+	rm -rf build/tools/lha-src; mkdir -p build/tools/lha-src
+	cd build/tools/lha-src && git init -q && git fetch -q --depth 1 $(LHA_REPO) $(LHA_COMMIT) && git checkout -q FETCH_HEAD && \
+	  { autoreconf -fi && ./configure && $(MAKE); } > ../lha.log 2>&1 || { tail -20 ../lha.log; exit 1; }
+	mv build/tools/lha-src/src/lha $@; rm -rf build/tools/lha-src
+dist: dist-remove $(filter build/tools/lha,$(LHA)) $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt $(DISTREADME) examples/notes.c
+	@grep -q "^Version:  *$(LIBVER)\$$" $(DISTREADME) || { echo "dist: $(DISTREADME) is not for version $(LIBVER)"; exit 1; }
 	@$(MAKE) -s -f Makefile check-interface
 	mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
 	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Developer/examples $(DISTDIR)/Docs
@@ -185,9 +198,10 @@ dist: dist-remove $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP
 	cp $(GEN)/sqlite3.sfd $(DISTDIR)/Developer/sfd/
 	cp examples/notes.c $(DISTDIR)/Developer/examples/
 	cp docs/*.md $(GEN)/not-exported.txt $(DISTDIR)/Docs/
-	cp LICENSE THIRD-PARTY-NOTICES release/README.txt SQLITE_VERSION $(DISTDIR)/
-	cd build/dist && zip -qr -X $(DISTNAME).zip $(DISTNAME)
-	@echo "$(DISTZIP)"; unzip -l $(DISTZIP)
+	cp LICENSE THIRD-PARTY-NOTICES release/README.txt SQLITE_VERSION $(DISTREADME) $(DISTDIR)/
+	cp $(DISTREADME) build/dist/
+	cd build/dist && $(if $(findstring /,$(LHA)),$(abspath $(LHA)),$(LHA)) aq $(notdir $(DISTLHA)) $(DISTNAME)
+	@$(LHA) l $(DISTLHA); ls -l $(DISTLHA) build/dist/$(notdir $(DISTREADME))
 
 # The archive as its user gets it (needs volamos): the shell test on the stripped library and shell, and clients
 # built by gcc with the archive's headers and link library alone. gcc must also take proto/sqlite3.h, the name Amiga
@@ -197,7 +211,7 @@ UNPACKED = build/dist-test/$(DISTNAME)
 run-client = (cd build/dist-test && volamos --cpu 68020 --stack 4096 --libs-dir $(DISTNAME)/Libs $(1)) > build/dist-test/$(1).out 2>&1; \
 	  rc=$$?; diff build/dist-test/abi_ref.out build/dist-test/$(1).out && [ $$rc = 0 ] || { echo "dist: $(1) failed (exit $$rc)"; exit 1; }
 test-dist: dist $(if $(wildcard $(TOOLCHAIN)/bin/vc),$(B)/vbcc.config)
-	@rm -rf build/dist-test; mkdir -p build/dist-test; unzip -q $(DISTZIP) -d build/dist-test
+	@rm -rf build/dist-test; mkdir -p build/dist-test; $(LHA) xqw=build/dist-test $(DISTLHA)
 	@$(MAKE) -f Makefile test-shell-volamos LIB68K=$(UNPACKED)/Libs/sqlite3.library SHELL68K=$(UNPACKED)/C/sqlite3
 	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -o build/dist-test/link_client test/link_client.c \
 	  -L$(UNPACKED)/Developer/lib -lsqlite3

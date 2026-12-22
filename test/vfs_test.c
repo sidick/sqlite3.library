@@ -221,7 +221,9 @@ static void test_dead_client(void){
 }
 
 static void test_readonly(void){
-  sqlite3 *a = openDb("ro.db", RW), *b; int rc;
+  sqlite3 *a, *b; int rc;
+  if( geteuid()==0 ){ printf("(skipped: root can write to a read-only file) "); return; }
+  a = openDb("ro.db", RW);
   run(a, "create table t(x); insert into t values(1);"); sqlite3_close(a);
   chmod(P("ro.db"), 0444);
   b = openDb("ro.db", SQLITE_OPEN_READWRITE);

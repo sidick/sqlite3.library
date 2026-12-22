@@ -78,7 +78,7 @@ int main(int argc, char **argv)
   if( argc==4 && strcmp(argv[2], "add")==0 ) command = add;
   if( (argc==3 || argc==4) && strcmp(argv[2], "list")==0 ) command = list;
   if( argc==4 && strcmp(argv[2], "delete")==0 ) command = delete;
-  if( !command ){
+  if( !command || !argv[1][0] ){               /* SQLite takes an empty name for a temporary database */
     printf("usage: notes FILE add TEXT | list [WORD] | delete ID\n");
     return RETURN_ERROR;
   }

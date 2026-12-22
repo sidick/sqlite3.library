@@ -1,0 +1,33 @@
+Short:        SQLite 3.55.0 as a shared library
+Author:       simond@irrelevant.org (Simon Dick), D. Richard Hipp and others
+Uploader:     simond@irrelevant.org (Simon Dick)
+Type:         util/libs
+Version:      1.0
+Architecture: m68k-amigaos >= 3.0
+Distribution: Aminet
+
+SQLite is an SQL database in a library: a whole database is one file, with
+no server and nothing to set up. This is SQLite 3.55.0 as sqlite3.library,
+a shared library for AmigaOS 3.x, with SQLite's own shell.
+
+- Every program on the machine shares one copy of SQLite, which locks
+  databases between connections and between programs.
+- Programs written for SQLite use its standard C API, nearly unchanged. The
+  archive has the headers and a link library that opens sqlite3.library by
+  itself, and a small example.
+- SQLite's code is exactly as published.
+- No FPU is needed, and a 4 KB Shell stack is enough.
+
+Requirements: a 68020 or better and AmigaOS 3.x. The library needs no other
+library from disk. The shell opens Workbench's mathieeedoubbas.library and
+locale.library.
+
+To install, copy Libs/sqlite3.library to LIBS: and C/sqlite3 to C:. Then
+"sqlite3 Work:test.db" opens a database, or makes a new one.
+
+Use SFS or PFS3, with PRAGMA synchronous=EXTRA, if a power cut or a crash
+must not lose data: README.txt and Docs/durability.md in the archive say why.
+Files stop at 2 GB.
+
+The Amiga code is under the MIT licence, and SQLite is in the public domain.
+Source: https://github.com/sidick/sqlite3.library

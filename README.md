@@ -27,8 +27,11 @@ You need:
 - the [AmigaPorts](https://github.com/AmigaPorts) `m68k-amigaos-gcc` 16.2 cross compiler, by default
   at `/opt/m68k-amigaos-gcc-16.2` (set `TOOLCHAIN` to change it);
 - `python3` for the interface generator;
-- `curl`, `unzip` and `openssl` to fetch SQLite;
-- `zip`, for the release archive only.
+- `curl` and `openssl` to fetch SQLite;
+- for the release archive only, LHa for UNIX, or `git`, `autoconf` and `automake` to build it (Homebrew's and
+  Ubuntu's `lha` cannot make archives).
+
+The [amiga-dev](https://github.com/sidick/amiga-dev) image has all of these, and volamos.
 
 ```sh
 tools/fetch-sqlite.sh                                # the pinned amalgamation, hash-checked
@@ -36,7 +39,7 @@ make -f Makefile.amiga all build/amiga/libsqlite3.a  # library, shells, link lib
 make test-host                                       # host tests (more run when the 68k tools and volamos are present)
 ```
 
-`make -f Makefile.amiga dist` makes `build/dist/sqlite3.library-<version>.zip`: `Libs/sqlite3.library` and
+`make dist` makes `build/dist/sqlite3_library.lha` and its Aminet `.readme`. The archive has `Libs/sqlite3.library` and
 `C/sqlite3` (both stripped) to copy onto a disk, and under `Developer/` the headers, `libsqlite3.a` and the SFD.
 `make -f Makefile.amiga test-dist` also tests the archive's files: the shell, and a
 program built with its headers and link library (needs volamos).
@@ -52,7 +55,8 @@ and include `sqlite3.h`, then do one of the following:
 - **Open it yourself.** Define `struct Library *SQLite3Base` and call
   `OpenLibrary("sqlite3.library", 1)`.
 
-[examples/notes.c](examples/notes.c) is a small complete program that does the first.
+[examples/notes.c](examples/notes.c) is a small complete program that does the first. The command in it is for the
+release archive; here, use `-Ibuild/gen`, `examples/notes.c` and `-Lbuild/amiga`.
 
 After that, the SQLite API works as usual. 64-bit and double arguments are split into 32-bit halves by
 inline wrappers in the header, so the same library serves code built with or without FPU instructions,
