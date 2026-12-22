@@ -24,28 +24,26 @@ Which file system
 Writing programs
 
   Put Developer/include on the compiler's include path, include <sqlite3.h>
-  (or <proto/sqlite3.h>, the same thing), and use the SQLite API as usual. The headers work with gcc and vbcc.
+  (or <proto/sqlite3.h>, the same thing), and use the SQLite API as usual.
+  The headers work with gcc and vbcc.
 
   gcc:   link with -noixemul and -lsqlite3 (in Developer/lib). It opens the
          library before main() and closes it at exit.
   Other: define struct Library *SQLite3Base and call
-         OpenLibrary("sqlite3.library", 1) first.
+         OpenLibrary("sqlite3.library", 1) first. With __NOLIBBASE__ defined
+         the header does not declare SQLite3Base; declare it before the
+         include, at file scope, since the header's inline functions use it.
 
   Developer/sfd/sqlite3.sfd describes the interface, for other compilers.
   Developer/include/lvo has the offsets for assembler.
 
   Differences from a static SQLite:
   - sqlite3_config() options are refused: the library is shared.
-  - These are not in the library, because they would outlive their caller:
-      sqlite3_vfs_register, sqlite3_vfs_unregister, sqlite3_auto_extension,
-      sqlite3_cancel_auto_extension, sqlite3_reset_auto_extension
-  - Nor are these, deprecated or for testing SQLite itself:
-      sqlite3_trace and sqlite3_profile (use sqlite3_trace_v2),
-      sqlite3_soft_heap_limit (use sqlite3_soft_heap_limit64),
-      sqlite3_aggregate_count, sqlite3_expired, sqlite3_transfer_bindings,
-      sqlite3_global_recover, sqlite3_thread_cleanup, sqlite3_memory_alarm,
-      sqlite3_test_control
-  - R-Tree, FTS and sessions are not built in.
+  - Some functions are not in the library: those that would outlive their
+    caller (sqlite3_vfs_register, sqlite3_auto_extension), most deprecated
+    ones (use sqlite3_trace_v2 for sqlite3_trace and sqlite3_profile), and
+    parts that are not compiled in, such as R-Tree, FTS, sessions and loadable
+    extensions. Docs/not-exported.txt lists them all.
   - Deep calls run on a stack the library provides, so 4 KB of your own is
     enough. Docs/stack.md says how to change its size.
 

@@ -18,7 +18,7 @@ generated library interface.
 | `build/amiga/sqlite3` | SQLite's own shell, unchanged, using the library: about a third the size of the static one. |
 | `build/amiga/sqlite3-static` | The same shell with SQLite linked in. |
 | `build/amiga/libsqlite3.a` | A link library: opens `sqlite3.library` at start-up, so a program needs no `OpenLibrary()` of its own. |
-| `build/gen/` | The client header `sqlite3.h` and the `inline/` headers it includes (gcc and vbcc), with `proto/` and `lvo/`. |
+| `build/gen/` | The client header `sqlite3.h` and the `inline/` headers it includes (gcc and vbcc), with `proto/`, `clib/` and `lvo/`. |
 | `interface/sqlite3.sfd` | The library's interface. Other compilers' stubs and pragmas can be made from it with `sfdc`. |
 
 ## Building
@@ -68,9 +68,10 @@ These are the differences from a static SQLite:
     `sqlite3_reset_auto_extension`;
   - most deprecated calls, such as `sqlite3_trace`, `sqlite3_profile` and `sqlite3_soft_heap_limit`
     (common ones such as `sqlite3_get_table` stay);
-  - `sqlite3_test_control`.
+  - `sqlite3_test_control`;
+  - what this build does not compile in, such as sessions and loadable extensions.
 
-  `interface/excluded.txt` lists them all, each with its reason.
+  `build/gen/not-exported.txt` lists them all (`interface/excluded.txt` has the reasons for the first three).
 - **Stack:** deep calls run on a stack the library provides, so a 4 KB Shell stack is enough. Set its
   size with `ENV:sqlite3/stack`.
 - **Floating point:** the library does its own IEEE double arithmetic, and needs no math libraries.

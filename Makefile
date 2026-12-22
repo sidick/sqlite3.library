@@ -126,7 +126,7 @@ VFSOBJS = test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c
 # What the generator writes. One that is missing makes it run again (by existence, not time). The generator
 # writes a file only when its content changes, so after a run that changed nothing the files keep their times.
 GENOUT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/lib_entries.c $(GEN)/lib_entries.h $(GEN)/lib_table.inc \
-         $(GEN)/inline/sqlite3_fp.h $(GEN)/proto/sqlite3.h $(GEN)/host_calls.h
+         $(GEN)/inline/sqlite3_fp.h $(GEN)/proto/sqlite3.h $(GEN)/not-exported.txt $(GEN)/host_calls.h
 gen: $(GEN)/.stamp
 $(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py interface/defined.txt \
   $(if $(filter-out $(wildcard $(GENOUT)),$(GENOUT)),FORCE)
@@ -262,7 +262,7 @@ LINK68K  = build/amiga/link_client
 test-link-client:
 	@mkdir -p $(B) build/vlib && cp $(LIB68K) build/vlib/sqlite3.library
 	@(cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib ../$(LINK68K)) > $(B)/link_client.out 2>&1 \
-	  && grep -qx 'step 101: text-42 81985529216486895 5' $(B)/link_client.out \
+	  && [ "$$(cat $(B)/link_client.out)" = 'step 101: text-42 81985529216486895 5' ] \
 	  && echo 'abi: link_client (libsqlite3.a: auto-open, bare sqlite3_free as a destructor) as expected' \
 	  || { echo 'abi: link_client failed or gave the wrong answer:'; cat $(B)/link_client.out; exit 1; }
 test-shell-volamos: $(B)/sqlite3-ours

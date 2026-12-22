@@ -383,6 +383,7 @@ def main():
         os.makedirs(a.out, exist_ok=True)
         write_header(os.path.join(a.out, "sqlite3.h"), raw, funcs, ents)
         write_lib(a.out, ents)
+        write_missing(os.path.join(a.out, "not-exported.txt"), a.excluded, excluded, funcs, ents)
         os.makedirs(os.path.join(a.out, "inline"), exist_ok=True)
         os.makedirs(os.path.join(a.out, "proto"), exist_ok=True)
         with output(os.path.join(a.out, "proto", "sqlite3.h")) as fh:
@@ -523,13 +524,17 @@ SQLITE3_INLINE double sqlite3__djoin(ULONG hi, ULONG lo){
 #elif defined(SQLITE3_BUILD_STUBS)
 #  include <clib/sqlite3_protos.h>   /* sfdc --mode=clib: the entries as functions */
 #elif defined(__VBCC__)
+#  ifndef __NOLIBBASE__
 struct Library;
 extern struct Library *SQLite3Base;  /* set by OpenLibrary("sqlite3.library", ...) */
+#  endif
 #  include <proto/exec.h>
 #  include <inline/sqlite3_vbcc.h>   /* sfdc --target=m68kvbcc-unknown-amigaos --mode=macros */
 #else
+#  ifndef __NOLIBBASE__
 struct Library;
 extern struct Library *SQLite3Base;  /* set by OpenLibrary("sqlite3.library", ...) */
+#  endif
 #  include <proto/exec.h>
 #  include <inline/sqlite3_fp.h>     /* call macros the toolchain lacks (generated) */
 #  include <inline/sqlite3.h>        /* sfdc --mode=macros output */
@@ -600,6 +605,19 @@ def write_header(path, raw, funcs, ents):
 def wrapper_code_static(e, funcs):
     code = wrapper_code(e, funcs)
     return "SQLITE3_WRAP " + code
+
+
+def write_missing(path, excluded_path, excluded, funcs, ents):
+    """What a client may miss: excluded.txt as it is, then the functions this build does not compile in."""
+    have = {e.f.name for e in ents} | {n for n, sib in VARARGS_FORM.items() if any(e.name == sib for e in ents)}
+    with output(path) as fh:
+        fh.write(open(excluded_path).read().rstrip() + "\n\n")
+        fh.write("# Not compiled into this build of SQLite.\n")
+        for n in funcs:
+            if n not in have and n not in excluded:
+                fh.write(n + "\n")
+        fh.write("\n# Variables, which a library cannot export. (sqlite3_version is a macro in the client header.)\n"
+                 "sqlite3_temp_directory\nsqlite3_data_directory\n")
 
 
 def write_lib(out, ents):
