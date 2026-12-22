@@ -35,7 +35,8 @@ Writing programs
          include, at file scope, since the header's inline functions use it.
 
   Developer/sfd/sqlite3.sfd describes the interface, for other compilers.
-  Developer/include/lvo has the offsets for assembler.
+  Developer/include/lvo has the offsets for assembler, and clib/ the prototypes
+  for stubs made from the SFD: compile those with SQLITE3_BUILD_STUBS defined.
 
   Differences from a static SQLite:
   - sqlite3_config() options are refused: the library is shared.

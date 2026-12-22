@@ -2,6 +2,8 @@
 # A function in neither this file nor entries.txt stops the generator, so that
 # an upstream addition is decided on, not missed.
 sqlite3_test_control    # testing hook, takes per-option varargs; not for clients
+sqlite3_os_init         # SQLite calls it itself; the library provides it
+sqlite3_os_end          # the same
 # Deprecated by upstream: a new library does not need to carry them, and a
 # vector, once given out, is permanent. (Other deprecated-but-common calls,
 # such as sqlite3_get_table, stay.)

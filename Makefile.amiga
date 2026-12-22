@@ -198,9 +198,14 @@ test-dist: dist $(if $(wildcard $(TOOLCHAIN)/bin/vc),$(B)/vbcc.config)
 	@$(MAKE) -s -f Makefile test-link-client LIB68K=$(UNPACKED)/Libs/sqlite3.library LINK68K=build/dist-test/link_client
 	@{ echo '#include <proto/sqlite3.h>'; cat test/link_client.c; } > build/dist-test/proto_client.c
 	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -c -o build/dist-test/proto_client.o build/dist-test/proto_client.c
+	@printf '%s\n' '#define __NOLIBBASE__' 'struct Library;' 'extern struct { struct Library *base; } app_bases;' '#define SQLite3Base (app_bases.base)' \
+	  '#include <proto/sqlite3.h>' 'int f(sqlite3_stmt *s){ return sqlite3_bind_int64(s, 1, 5) + sqlite3_step(s); }' > build/dist-test/nolibbase.c
+	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -c -o build/dist-test/nolibbase.o build/dist-test/nolibbase.c
+	@echo '#include <clib/sqlite3_protos.h>' > build/dist-test/clib.c
+	$(CC) -Os $(CPU) -Wall -Werror -DSQLITE3_BUILD_STUBS -I$(UNPACKED)/Developer/include -c -o build/dist-test/clib.o build/dist-test/clib.c
 	@if [ ! -x $(TOOLCHAIN)/bin/vc ]; then echo 'dist: vbcc check skipped: no vc in the toolchain'; exit 0; fi; \
-	{ echo '#include <proto/sqlite3.h>'; cat test/abi_client.c; } > build/dist-test/abi_client.c; \
-	out=$$($(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(UNPACKED)/Developer/include -Isrc -o build/dist-test/abi_client_vbcc \
+	{ echo '#include <proto/sqlite3.h>'; cat test/abi_client.c; } > build/dist-test/abi_client.c; cp src/version.h build/dist-test/; \
+	out=$$($(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(UNPACKED)/Developer/include -o build/dist-test/abi_client_vbcc \
 	  build/dist-test/abi_client.c -lmieee 2>&1) && ! echo "$$out" | grep -q 'in line .* of ".*sqlite3' || { echo "dist: vbcc failed or warned:"; echo "$$out"; exit 1; }; \
 	$(MAKE) -s -f Makefile build/host/abi_ref && build/host/abi_ref > build/dist-test/abi_ref.out \
 	  && (cd build/dist-test && volamos --cpu 68020 --stack 4096 --libs-dir $(DISTNAME)/Libs abi_client_vbcc) > build/dist-test/abi_vbcc.out 2>&1 \
