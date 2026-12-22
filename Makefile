@@ -246,9 +246,10 @@ FORCE:
 dist:
 	tools/fetch-sqlite.sh
 	$(MAKE) -f Makefile.amiga dist
-build/amiga/defined.txt: build/amiga/sqlite3.o
+build/amiga/defined.txt: build/amiga/sqlite3.o FORCE
 	@$(TOOLCHAIN)/bin/m68k-amigaos-nm --defined-only $< > $@.nm
-	@awk '$$2~/[TDBR]/{print $$3}' $@.nm | sed 's/^_//' | sort > $@
+	@awk '$$2~/[TDBR]/{print $$3}' $@.nm | sed 's/^_//' | sort > $@.new
+	@mv $@.new $@
 .PHONY: check-defined update-defined
 check-defined: build/amiga/defined.txt
 	diff $< interface/defined.txt && echo "defined.txt matches the 68k object"

@@ -82,8 +82,8 @@ values for `SQLITE_VERSION`. `tools/check-sqlite.py` does the same check by hand
    before `make gen`, which ignores functions that are not in that file.
 4. Run `make gen`, and put each function it lists in `entries.txt` or `excluded.txt`, as below. A new entry needs its text
    in `interface/autodoc.txt`. Then `make update-interface` accepts the new SFD, and `make check-interface` checks it all.
-5. Change the versions in `README.md`, `release/` and `interface/autodoc.txt`. `make dist` stops at those that are out of
-   date.
+5. Change the versions in `README.md`, `release/` and `interface/autodoc.txt`. `make dist` checks the `.readme`, and the
+   number in each `OpenLibrary()`, but not the rest of the text: search for the old version.
 6. Run `make test-host` and `make -f Makefile.amiga test-dist`.
 
 `make gen` stops with a list if the header has a function in neither list. `python3 tools/genif.py ... --update`

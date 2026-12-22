@@ -14,6 +14,7 @@ Usage: check-sqlite.py [--page FILE] [--create]
   --page FILE   read a saved page instead of sqlite.org's
 """
 import argparse
+import http.client
 import json
 import os
 import re
@@ -67,12 +68,14 @@ def dotted(num):
 def pinned():
     """The number and hash in SQLITE_VERSION."""
     with open(os.path.join(ROOT, "SQLITE_VERSION")) as f:
-        m = re.search(r"^SQLITE_NUM=(\d{7})\nSQLITE_SHA3=([0-9a-f]{64})$", f.read(), re.M)
-    return (int(m.group(1)), m.group(2)) if m else fail("cannot read SQLITE_VERSION")
+        text = f.read()
+    num = re.search(r"^SQLITE_NUM=(\d{7})$", text, re.M)
+    sha3 = re.search(r"^SQLITE_SHA3=([0-9a-f]{64})$", text, re.M)
+    return (int(num.group(1)), sha3.group(1)) if num and sha3 else fail("cannot read SQLITE_VERSION")
 
 
 def published(page):
-    """The newest amalgamation on the page: (number, year, hash)."""
+    """The amalgamations on the page: a list of (number, year, hash)."""
     found = []
     for line in page.splitlines():
         if line.startswith("PRODUCT,") and "/sqlite-amalgamation-" in line:
@@ -80,7 +83,7 @@ def published(page):
             if not m or parts(int(m.group(5))) != tuple(map(int, m.group(1, 2, 3))):
                 fail("cannot read this line of the download page: " + line)
             found.append((int(m.group(5)), m.group(4), m.group(6)))
-    return max(found) if found else fail("the download page lists no amalgamation")
+    return found if found else fail("the download page lists no amalgamation")
 
 
 def download():
@@ -88,7 +91,7 @@ def download():
         try:
             with urllib.request.urlopen(PAGE, timeout=60) as r:
                 return r.read().decode("utf-8")
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             if wait is None:
                 fail("cannot download %s: %s" % (PAGE, e))
             time.sleep(wait)
@@ -110,9 +113,11 @@ def main():
     else:
         page = download()
     ours, our_sha3 = pinned()
-    num, year, sha3 = published(page)
-    if num == ours and sha3 != our_sha3:
-        fail("SQLite %s has another hash on the download page than in SQLITE_VERSION: %s" % (dotted(num), sha3))
+    found = published(page)
+    for num, year, sha3 in found:
+        if num == ours and sha3 != our_sha3:
+            fail("SQLite %s has another hash on the download page than in SQLITE_VERSION: %s" % (dotted(num), sha3))
+    num, year, sha3 = max(found)
     if num <= ours:
         print("SQLite %s is the newest (sqlite.org has %s)" % (dotted(ours), dotted(num)))
         return
@@ -131,7 +136,7 @@ def main():
             print("there is an issue for SQLite %s: %s" % (dotted(num), i["url"]))
             return
     for i in issues:
-        if i["state"] == "OPEN" and i["title"].startswith("Update to SQLite "):
+        if i["state"] == "OPEN" and re.fullmatch(r"Update to SQLite [\d.]+", i["title"]):
             body += "\nThis replaces " + i["url"] + "\n"
     print(gh("issue", "create", "--title", title, "--body", body, "--label", "enhancement").strip())
 
