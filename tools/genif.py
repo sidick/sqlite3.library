@@ -368,7 +368,7 @@ def main():
             print("genif: %d functions are in neither entries.txt nor excluded.txt:" % len(new), file=sys.stderr)
             for n in new:
                 print("  " + n, file=sys.stderr)
-            print("run with --update to append them (the order is permanent once released)", file=sys.stderr)
+            print("run with --update to append them (the order is permanent once released, and a release that adds any needs a new LIB_VERSION: docs/interface.md)", file=sys.stderr)
             bad = True
     if bad:
         return 1

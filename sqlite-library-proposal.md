@@ -175,7 +175,7 @@ The rules that make it so:
   reads upstream's `sqlite3.h` and produces the SFD, the inline wrappers
   and the stub library, using a short table of rules for the awkward
   cases (64-bit values, doubles, varargs, callbacks). A function added
-  upstream appears in the Amiga library on the next build; one the rules
+  upstream joins the Amiga library with the next minor version; one the rules
   cannot handle stops the build with a message instead of being silently
   left out.
 - **Library entry points are only ever appended.** The generator keeps a

@@ -72,8 +72,13 @@ used (`sqlite3_macros.h`), named `SQLITE3_LP...`, and `tools/sfdc-macros.sed` pu
 
 ## Updating for a new SQLite
 
+For a new minor version, set `LIB_VERSION` in `src/version.h` to it and `LIB_REVISION` to 0; for a patch release, add
+one to `LIB_REVISION` (see "Versions"). The release files name the versions too: `make dist` stops at those that are
+out of date.
+
 `make gen` stops with a list if the header has a function in neither list. `python3 tools/genif.py ... --update`
-appends new ones to `entries.txt` (in header order); excluding one is a decision recorded in
+appends new ones to `entries.txt` (in header order), for a new minor version only: one that appears in a patch
+release goes in `excluded.txt` until then. Excluding one is a decision recorded in
 `excluded.txt`. Nothing is ever reordered or removed: `make check-interface` fails if the committed SFD
 differs from what the lists generate, or if a `SQLITE_DBCONFIG_*` option is neither handled nor refused in `src/lib_overrides.c`.
 `interface/defined.txt` (the functions the 68k object contains, committed so host tests need no cross toolchain) is checked against the object by `make check-defined`.

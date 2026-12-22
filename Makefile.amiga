@@ -115,7 +115,7 @@ $(B)/sqlite3.library: $(LIBOBJS)
 	$(SIZE) $@
 
 # The boundary client (test/abi_client.c) against the library, through the generated header.
-$(B)/abi_client: test/abi_client.c $(B)/softfloat.o $(GENSTAMP)
+$(B)/abi_client: test/abi_client.c $(B)/softfloat.o $(GENSTAMP) src/version.h
 	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-function -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c $(B)/softfloat.o
 
 # Single-file test programs that open the library at LIB_VERSION: a dead client (lib_dead), several at once
@@ -135,7 +135,7 @@ $(B)/vbcc.config: $(TOOLCHAIN)/bin/vc.config $(SETTINGS)
 	sed 's#/Users/runner/m68k-amigaos-gcc-16.2#$(TOOLCHAIN)#g' $< > $@
 	@[ '$(TOOLCHAIN)' = /Users/runner/m68k-amigaos-gcc-16.2 ] || ! grep -q /Users/runner $@ || { echo "vc.config names a build directory this rule does not know; fix the sed"; rm $@; exit 1; }
 
-$(B)/abi_client_vbcc: test/abi_client.c $(GENSTAMP) $(B)/vbcc.config
+$(B)/abi_client_vbcc: test/abi_client.c $(GENSTAMP) $(B)/vbcc.config src/version.h
 	$(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(GEN) -I$(SQLITE) -Isrc -o $@ test/abi_client.c -lmieee
 
 # ---- the link library: libsqlite3.a -----------------------------------------------------------------
@@ -200,6 +200,11 @@ $(error $(DISTREADME) is not for version $(LIBVER))
 endif
 ifneq (SQLite $(SQLITEVER),$(shell grep -o 'SQLite 3\.[0-9.]*[0-9]' $(DISTREADME) | sort -u))
 $(error $(DISTREADME) does not say SQLite $(SQLITEVER))
+endif
+# So must the version the documentation tells programs to open.
+OPENDOCS = README.md release/README.txt interface/autodoc.txt
+ifneq ($(basename $(LIBVER)),$(shell sed -n 's/.*OpenLibrary("sqlite3\.library", \([0-9]*\)).*/\1/p' $(OPENDOCS) | sort -u))
+$(error $(OPENDOCS) do not all open version $(basename $(LIBVER)))
 endif
 endif
 DISTHEADERS = inline/sqlite3.h inline/sqlite3_macros.h inline/sqlite3_vbcc.h proto/sqlite3.h clib/sqlite3_protos.h lvo/sqlite3_lib.i
