@@ -1,6 +1,7 @@
 # Amiga build with the native cross compiler. The host tests are in Makefile.
 include toolchain.mk
-CC        = $(TOOLCHAIN)/bin/m68k-amigaos-gcc
+# (override: a CC on the command line of the host Makefile is the host's, and make passes it on)
+override CC = $(TOOLCHAIN)/bin/m68k-amigaos-gcc
 SIZE      = $(TOOLCHAIN)/bin/m68k-amigaos-size
 SQLITE    = third_party/sqlite
 B         = build/amiga
@@ -10,9 +11,9 @@ $(shell mkdir -p $(B))
 # runs, so that make -n does not take everything for out of date.
 TOOLSTAMP = $(B)/.toolchain
 SETTINGS  = Makefile.amiga toolchain.mk $(TOOLSTAMP)
-MAKESTAMP = python3 tools/toolchain-stamp.py '$(TOOLCHAIN)' '$(CC)' $(TOOLSTAMP)
-ifneq (,$(wildcard $(TOOLCHAIN)/bin/m68k-amigaos-gcc))
-$(if $(filter ok,$(shell $(MAKESTAMP) && echo ok)),,$(error tools/toolchain-stamp.py failed))
+MAKESTAMP = python3 tools/toolchain-stamp.py '$(TOOLCHAIN)' $(TOOLSTAMP)
+ifneq (,$(wildcard $(CC)))
+$(if $(filter-out clean,$(or $(MAKECMDGOALS),all)),$(if $(filter ok,$(shell $(MAKESTAMP) && echo ok)),,$(error tools/toolchain-stamp.py failed)))
 else
 .PHONY: $(TOOLSTAMP)
 endif
@@ -93,7 +94,7 @@ LIBOBJS  = $(B)/lib_main.o $(B)/lib_stack.o $(B)/lib_track.o $(B)/lib_overrides.
 # make look at those it names again after the sub-make). The first build, with no .d file yet, needs the generated
 # files to exist before it compiles: they are listed for that.
 GENSTAMP = $(GEN)/.sfdc-stamp
-$(GENSTAMP): FORCE
+$(GENSTAMP): FORCE $(TOOLSTAMP)
 	@$(MAKE) -s -f Makefile gen-sfdc
 FORCE:
 $(GEN)/lib_entries.c $(GEN)/lib_entries.h $(GEN)/lib_table.inc: $(GENSTAMP)
@@ -188,11 +189,7 @@ ifneq (,$(filter dist test-dist,$(MAKECMDGOALS)))
 ifndef LHA
 LHA := $(if $(findstring LHa for UNIX,$(shell lha --version 2>&1)),lha,$(LHABUILT))
 endif
-endif
-DISTHEADERS = inline/sqlite3.h inline/sqlite3_macros.h inline/sqlite3_vbcc.h proto/sqlite3.h clib/sqlite3_protos.h lvo/sqlite3_lib.i
-STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
 # The .readme must be for these versions. Checked here, so before anything is removed or built, under make -j too.
-ifneq (,$(filter dist test-dist,$(MAKECMDGOALS)))
 SQLITEVER := $(shell sed -n 's/^.define SQLITE_VERSION  *"\(.*\)"/\1/p' $(SQLITE)/sqlite3.h)
 ifneq ($(LIBVER),$(shell sed -n 's/^Version:  *//p' $(DISTREADME)))
 $(error $(DISTREADME) is not for version $(LIBVER))
@@ -201,6 +198,8 @@ ifneq (SQLite $(SQLITEVER),$(shell grep -o 'SQLite 3\.[0-9.]*[0-9]' $(DISTREADME
 $(error $(DISTREADME) does not say SQLite $(SQLITEVER))
 endif
 endif
+DISTHEADERS = inline/sqlite3.h inline/sqlite3_macros.h inline/sqlite3_vbcc.h proto/sqlite3.h clib/sqlite3_protos.h lvo/sqlite3_lib.i
+STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
 
 .PHONY: dist dist-remove test-dist
 dist-remove:
