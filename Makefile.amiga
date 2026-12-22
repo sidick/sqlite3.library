@@ -10,9 +10,9 @@ $(shell mkdir -p $(B))
 # runs, so that make -n does not take everything for out of date.
 TOOLSTAMP = $(B)/.toolchain
 SETTINGS  = Makefile.amiga toolchain.mk $(TOOLSTAMP)
-MAKESTAMP = python3 tools/toolchain-stamp.py '$(TOOLCHAIN)' $(TOOLSTAMP)
-ifneq (,$(wildcard $(CC)))
-$(shell $(MAKESTAMP))
+MAKESTAMP = python3 tools/toolchain-stamp.py '$(TOOLCHAIN)' '$(CC)' $(TOOLSTAMP)
+ifneq (,$(wildcard $(TOOLCHAIN)/bin/m68k-amigaos-gcc))
+$(if $(filter ok,$(shell $(MAKESTAMP) && echo ok)),,$(error tools/toolchain-stamp.py failed))
 else
 .PHONY: $(TOOLSTAMP)
 endif
@@ -191,14 +191,18 @@ endif
 endif
 DISTHEADERS = inline/sqlite3.h inline/sqlite3_macros.h inline/sqlite3_vbcc.h proto/sqlite3.h clib/sqlite3_protos.h lvo/sqlite3_lib.i
 STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
+# The .readme must be for these versions. Checked here, so before anything is removed or built, under make -j too.
+ifneq (,$(filter dist test-dist,$(MAKECMDGOALS)))
+SQLITEVER := $(shell sed -n 's/^.define SQLITE_VERSION  *"\(.*\)"/\1/p' $(SQLITE)/sqlite3.h)
+ifneq ($(LIBVER),$(shell sed -n 's/^Version:  *//p' $(DISTREADME)))
+$(error $(DISTREADME) is not for version $(LIBVER))
+endif
+ifneq (SQLite $(SQLITEVER),$(shell grep -o 'SQLite 3\.[0-9.]*[0-9]' $(DISTREADME) | sort -u))
+$(error $(DISTREADME) does not say SQLite $(SQLITEVER))
+endif
+endif
 
-.PHONY: dist dist-files dist-remove test-dist
-# The .readme is checked before anything is removed or built (a make of its own: prerequisites can run side by side).
-dist:
-	@grep -q "^Version:  *$(LIBVER)\$$" $(DISTREADME) || { echo "dist: $(DISTREADME) is not for version $(LIBVER)"; exit 1; }
-	@v="SQLite $$(sed -n 's/^.define SQLITE_VERSION  *"\(.*\)"/\1/p' $(SQLITE)/sqlite3.h)"; \
-	  [ "$$(grep -o 'SQLite 3\.[0-9.]*[0-9]' $(DISTREADME) | sort -u)" = "$$v" ] || { echo "dist: $(DISTREADME) does not say $$v"; exit 1; }
-	@$(MAKE) -f Makefile.amiga dist-files LHA='$(LHA)'
+.PHONY: dist dist-remove test-dist
 dist-remove:
 	rm -rf $(DISTDIR) $(DISTLHA) build/dist/$(notdir $(DISTREADME))
 # (In a clean environment: make passes on this makefile's CC and CFLAGS, the 68k ones, if the caller has them set.)
@@ -208,7 +212,7 @@ $(LHABUILT):
 	  { env -i PATH="$$PATH" HOME="$$HOME" sh -c 'autoreconf -fi && ./configure && $(MAKE_COMMAND)' > ../lha.log 2>&1 || \
 	    { tail -20 ../lha.log; exit 1; }; }
 	mv build/tools/lha-src/src/lha $@; rm -rf build/tools/lha-src
-dist-files: dist-remove $(filter $(LHABUILT),$(LHA)) $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt $(DISTREADME) examples/notes.c
+dist: dist-remove $(filter $(LHABUILT),$(LHA)) $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt $(DISTREADME) examples/notes.c
 	@$(MAKE) -s -f Makefile check-interface
 	mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
 	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Developer/examples $(DISTDIR)/Docs

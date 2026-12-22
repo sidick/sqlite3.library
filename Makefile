@@ -197,7 +197,7 @@ SFDCOUT = $(GEN)/inline/sqlite3.h $(GEN)/clib/sqlite3_protos.h $(GEN)/lvo/sqlite
 .PHONY: gen gen-sfdc test-abi-68k
 # The client headers sfdc makes from the SFD. The stamp is the one thing that says "the headers a client
 # includes have changed": it is remade when what gen makes for clients has changed, when an sfdc output is missing, when
-# sfdc is newer, or when the sfdc commands are others (the stamp holds them).
+# sfdc is newer, or the toolchain is another (Makefile.amiga's stamp), or when the sfdc commands are others (the stamp holds them).
 SFDCFORCE = $(if $(filter-out $(wildcard $(SFDCOUT)),$(SFDCOUT)),FORCE)
 ifneq ($(shell cat $(GEN)/.sfdc-stamp 2>/dev/null),$(strip $(SFDC) / $(SFDCVBCC)))
 SFDCFORCE = FORCE
@@ -206,7 +206,7 @@ endif
 # host_calls.h is for the host tests). Each depends on gen's stamp, so gen runs first.
 GENCLIENT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/inline/sqlite3_macros.h $(GEN)/proto/sqlite3.h
 gen-sfdc: $(GEN)/.sfdc-stamp
-$(GEN)/.sfdc-stamp: $(GENCLIENT) tools/sfdc-macros.sed $(SFDCBIN) $(SFDCFORCE)
+$(GEN)/.sfdc-stamp: $(GENCLIENT) tools/sfdc-macros.sed $(SFDCBIN) $(wildcard build/amiga/.toolchain) $(SFDCFORCE)
 	@rm -f $@          # first, as for gen's stamp
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/lvo
 	$(SFDC) --mode=macros -o $@.tmp $(GEN)/sqlite3.sfd
