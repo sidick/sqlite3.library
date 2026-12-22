@@ -159,8 +159,9 @@ $(B)/sqlite3: $(B)/shell_lib.o $(B)/lib_glue.o $(B)/compat.o $(B)/softfloat.o $(
 	$(SIZE) $@
 
 # ---- the release archive ---------------------------------------------------------------------------
-# make -f Makefile.amiga dist: build/dist/sqlite3.library-<version>.zip, laid out to be unpacked onto a disk
-# (Libs/, C/) with the developer files (headers, link library, SFD) under Developer/.
+# make -f Makefile.amiga dist: build/dist/sqlite3.library-<version>.zip: a drawer with the files to
+# copy onto a disk (Libs/, C/) and the developer files (headers, link library, SFD) under Developer/. The interface
+# must be the committed one.
 LIBVER   = $(shell sed -n 's/^\#define LIB_VERSION  *//p' src/version.h).$(shell sed -n 's/^\#define LIB_REVISION *//p' src/version.h)
 DISTNAME = sqlite3.library-$(LIBVER)
 DISTDIR  = build/dist/$(DISTNAME)
@@ -168,7 +169,8 @@ DISTZIP  = build/dist/$(DISTNAME).zip
 STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
 
 .PHONY: dist test-dist
-dist: $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES README.md
+dist: $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt
+	@$(MAKE) -s -f Makefile check-interface
 	rm -rf $(DISTDIR) $(DISTZIP); mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
 	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Docs
 	$(STRIP) -o $(DISTDIR)/Libs/sqlite3.library $(B)/sqlite3.library
@@ -178,13 +180,19 @@ dist: $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE TH
 	cp -R $(GEN)/inline $(GEN)/proto $(GEN)/clib $(GEN)/lvo $(DISTDIR)/Developer/include/
 	cp $(GEN)/sqlite3.sfd $(DISTDIR)/Developer/sfd/
 	cp docs/*.md $(DISTDIR)/Docs/
-	cp LICENSE THIRD-PARTY-NOTICES README.md SQLITE_VERSION $(DISTDIR)/
+	cp LICENSE THIRD-PARTY-NOTICES release/README.txt SQLITE_VERSION $(DISTDIR)/
 	cd build/dist && zip -qr -X $(DISTNAME).zip $(DISTNAME)
 	@echo "$(DISTZIP)"; unzip -l $(DISTZIP)
 
-# The stripped library and shell, as they are in the archive, put through the shell test (needs volamos).
-test-dist: dist
-	@rm -rf build/dist/unpacked; mkdir -p build/dist/unpacked; unzip -q $(DISTZIP) -d build/dist/unpacked
-	@$(MAKE) -f Makefile test-shell-volamos LIB68K=build/dist/unpacked/$(DISTNAME)/Libs/sqlite3.library \
-	  SHELL68K=build/dist/unpacked/$(DISTNAME)/C/sqlite3
-	@rm -rf build/dist/unpacked
+# The archive as its user gets it (needs volamos): the shell test on the stripped library and shell, and a client
+# built with the archive's headers and link library alone, by gcc; vbcc compiles one against the headers.
+UNPACKED = build/dist-test/$(DISTNAME)
+test-dist: dist $(B)/vbcc.config
+	@rm -rf build/dist-test; mkdir -p build/dist-test; unzip -q $(DISTZIP) -d build/dist-test
+	@$(MAKE) -f Makefile test-shell-volamos LIB68K=$(UNPACKED)/Libs/sqlite3.library SHELL68K=$(UNPACKED)/C/sqlite3
+	$(CC) -Os $(CPU) -Wall -Wno-unused-function -I$(UNPACKED)/Developer/include -o build/dist-test/link_client test/link_client.c \
+	  -L$(UNPACKED)/Developer/lib -lsqlite3
+	$(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(UNPACKED)/Developer/include -c -o build/dist-test/link_client_vbcc.o test/link_client.c
+	@out=$$(cd build/dist-test && volamos --cpu 68020 --stack 4096 --libs-dir $(DISTNAME)/Libs link_client 2>&1); \
+	  [ "$$out" = 'step 101: text-42 81985529216486895 5' ] && echo "dist: a client built from the archive's files alone runs" \
+	  || { echo "dist: the client built from the archive failed: $$out"; exit 1; }

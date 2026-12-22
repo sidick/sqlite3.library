@@ -259,7 +259,7 @@ test-abi-volamos: gen-sfdc $(B)/abi_ref
 	@out=$$(cd build && volamos --cpu 68020 --ram 3M --stack 1M --libs-dir vlib -V ENV:venv amiga/stack_setting 900 1024) \
 	  && echo "abi: ... and a caller with 1 MB of its own stays on it: $$out" || { echo "abi: stack setting fallback, big caller: $$out"; exit 1; }
 
-# LIB68K and SHELL68K: the files under test (make -f Makefile.amiga test-dist gives those of the release archive).
+# LIB68K and SHELL68K: the files under test, relative to here (make -f Makefile.amiga test-dist gives those of the release archive).
 LIB68K   = build/amiga/sqlite3.library
 SHELL68K = build/amiga/sqlite3
 test-shell-volamos: $(B)/sqlite3-ours

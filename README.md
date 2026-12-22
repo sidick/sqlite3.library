@@ -27,7 +27,8 @@ You need:
 - the [AmigaPorts](https://github.com/AmigaPorts) `m68k-amigaos-gcc` 16.2 cross compiler, by default
   at `/opt/m68k-amigaos-gcc-16.2` (set `TOOLCHAIN` to change it);
 - `python3` for the interface generator;
-- `curl`, `unzip` and `openssl` to fetch SQLite.
+- `curl`, `unzip` and `openssl` to fetch SQLite;
+- `zip`, for the release archive only.
 
 ```sh
 tools/fetch-sqlite.sh                                # the pinned amalgamation, hash-checked
@@ -37,7 +38,8 @@ make test-host                                       # host tests (more run when
 
 `make -f Makefile.amiga dist` makes `build/dist/sqlite3.library-<version>.zip`: `Libs/sqlite3.library` and
 `C/sqlite3` (both stripped) to copy onto a disk, and under `Developer/` the headers, `libsqlite3.a` and the SFD.
-`make -f Makefile.amiga test-dist` also runs the shell test on the archive's files (needs volamos).
+`make -f Makefile.amiga test-dist` also tests the archive's files: the shell, and a
+program built with its headers and link library (needs volamos).
 
 `Makefile` holds the host build and tests. `Makefile.amiga` holds the 68k build.
 
