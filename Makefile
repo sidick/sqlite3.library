@@ -246,9 +246,15 @@ FORCE:
 dist:
 	tools/fetch-sqlite.sh
 	$(MAKE) -f Makefile.amiga dist
-.PHONY: check-defined
-check-defined: build/amiga/sqlite3.o
-	$(TOOLCHAIN)/bin/m68k-amigaos-nm --defined-only $< | awk '$$2~/[TDBR]/{print $$3}' | sed 's/^_//' | sort | diff - interface/defined.txt && echo "defined.txt matches the 68k object"
+build/amiga/defined.txt: build/amiga/sqlite3.o
+	@$(TOOLCHAIN)/bin/m68k-amigaos-nm --defined-only $< > $@.nm
+	@awk '$$2~/[TDBR]/{print $$3}' $@.nm | sed 's/^_//' | sort > $@
+.PHONY: check-defined update-defined
+check-defined: build/amiga/defined.txt
+	diff $< interface/defined.txt && echo "defined.txt matches the 68k object"
+# After a new SQLite, or a change to its options: accept what the object has now.
+update-defined: build/amiga/defined.txt
+	cp $< interface/defined.txt
 
 # The boundary client built with gcc and with vbcc, run against the real 68k library under volamos with a 4 KB
 # stack, and compared with the host reference. (tools/test-lib-on-amigaos.sh does the same on Kickstart 3.1.)
