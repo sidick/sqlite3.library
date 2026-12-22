@@ -2,13 +2,14 @@ Short:        SQLite 3.55.0 as a shared library
 Author:       simond@irrelevant.org (Simon Dick), D. Richard Hipp and others
 Uploader:     simond@irrelevant.org (Simon Dick)
 Type:         util/libs
-Version:      1.0
+Version:      55.0
 Architecture: m68k-amigaos >= 3.0
 Distribution: Aminet
 
 SQLite is an SQL database in a library: a whole database is one file, with
 no server and nothing to set up. This is SQLite 3.55.0 as sqlite3.library,
-a shared library for AmigaOS 3.x, with SQLite's own shell.
+a shared library for AmigaOS 3.x, with SQLite's own shell. The library's
+version is SQLite's minor number, 55, and the revision is its own.
 
 - Every program on the machine shares one copy of SQLite, which locks
   databases between connections and between programs.

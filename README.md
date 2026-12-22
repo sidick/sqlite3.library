@@ -55,7 +55,7 @@ and include `sqlite3.h`, then do one of the following:
 
 - **Link `-lsqlite3`.** The library is opened before `main` and closed at exit.
 - **Open it yourself.** Define `struct Library *SQLite3Base` and call
-  `OpenLibrary("sqlite3.library", 1)`.
+  `OpenLibrary("sqlite3.library", 55)`. The version is SQLite's minor number: 55 asks for SQLite 3.55 or later.
 
 [examples/notes.c](examples/notes.c) is a small complete program that does the first. The command in it is for the
 release archive; here, use `-Ibuild/gen`, `examples/notes.c` and `-Lbuild/amiga`.

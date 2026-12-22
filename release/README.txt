@@ -31,9 +31,11 @@ Writing programs
          library before main() and closes it at exit. A program that uses
          doubles without an FPU also needs -lm.
   Other: define struct Library *SQLite3Base and call
-         OpenLibrary("sqlite3.library", 1) first. With __NOLIBBASE__ defined
-         the header does not declare SQLite3Base; declare it before the
-         include, at file scope, since the header's inline functions use it.
+         OpenLibrary("sqlite3.library", 55) first: the version is SQLite's
+         minor number, so 55 asks for SQLite 3.55 or later. With
+         __NOLIBBASE__ defined the header does not declare SQLite3Base;
+         declare it before the include, at file scope, since the header's
+         inline functions use it.
 
   Developer/examples/notes.c is a small complete program, with the command
   that builds it.

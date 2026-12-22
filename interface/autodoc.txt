@@ -60,7 +60,7 @@ opens the library before main() and closes it at exit, or open it yourself:
 
     struct Library *SQLite3Base;
 
-    if ((SQLite3Base = OpenLibrary("sqlite3.library", 1)))
+    if ((SQLite3Base = OpenLibrary("sqlite3.library", 55)))
     {
         sqlite3 *db;
 
@@ -69,6 +69,9 @@ opens the library before main() and closes it at exit, or open it yourself:
         sqlite3_close(db);       /* needed even if the open failed */
         CloseLibrary(SQLite3Base);
     }
+
+The library's version is SQLite's minor number: 55 is SQLite 3.55, and a program that asks for it gets that or later. The
+revision is the library's own, and sqlite3_libversion() gives SQLite's version in full.
 
 Every OpenLibrary() gives a base of its own, which records the task that opened it and the connections made with it.
 CloseLibrary() closes the connections still open, and rolls back what they had not committed. The library must be called from a

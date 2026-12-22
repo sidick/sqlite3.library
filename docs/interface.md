@@ -102,6 +102,18 @@ SQLite then calls that stub from inside the library, and the stub calls back in;
 the stub does not depend on the register state it is called with. `SQLITE_TRANSIENT` and
 `SQLITE_STATIC` need nothing.
 
+## Versions
+
+The library's version (`LIB_VERSION` in `src/version.h`) is SQLite's minor number: 55 for SQLite 3.55. A program that
+needs SQLite 3.55 or later opens version 55. The build stops if it is not that of the SQLite being compiled.
+
+The revision (`LIB_REVISION`) is the library's own: 0 in the first release on a minor version, and one more in each
+release after it, whether for a fix here or for a patch release of SQLite (3.55.1). The library's ID string has SQLite's
+full version, as `Version LIBS:sqlite3.library FULL` shows.
+
+New entries wait for the next minor version, also those this configuration omits today: with only a new revision, a
+program could not ask for a library that has them.
+
 ## The link library
 
 `make -f Makefile.amiga build/amiga/libsqlite3.a`: for programs that would rather link than open the library
@@ -109,9 +121,9 @@ themselves. It is made from the SFD (`sfdc --mode=stubs`, one object per functio
 what it calls), the client header's wrappers compiled as real functions (`src/stub_wrappers.c`), and an
 auto-open (`src/stub_autoopen.c`) that opens `sqlite3.library` before `main` and closes it at exit, at the
 point in start-up where libnix opens its own libraries. It asks for the version the link library was made
-from and stops the program with a message if only an older library is there. That is why a release that
-adds entries to `interface/entries.txt` raises `LIB_VERSION` (`src/version.h`), not only `LIB_REVISION`:
-the version is what `OpenLibrary()` checks. (sfdc's `autoopen` entry is not
+from and stops the program with a message if only an older library is there. The
+version is all that `OpenLibrary()` checks, so entries are added to `interface/entries.txt` only in the first
+release on a new SQLite minor version (see "Versions"). (sfdc's `autoopen` entry is not
 used: libnix's list opens every library at one version, `__oslibversion`, so it would take an older
 `sqlite3.library` without the newer entries, and the program would call through a vector that is not there.)
 A program that links it needs no `OpenLibrary()` and no `SQLite3Base` of its own (one that defines its own,

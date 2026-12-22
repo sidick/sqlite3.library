@@ -10,15 +10,12 @@
 #include <proto/dos.h>
 #include "version.h"
 
-#define STR_(x) #x
-#define STR(x) STR_(x)
-
 struct Library *SQLite3Base;
 
 void __sqlite3_autoopen(void)
 {
   struct Library *dos;
-  static const char msg[] = "This program needs version " STR(LIB_VERSION) " of sqlite3.library\n";
+  static const char msg[] = "This program needs version " LIB_STR(LIB_VERSION) " of sqlite3.library\n";
   if( (SQLite3Base = OpenLibrary((CONST_STRPTR)"sqlite3.library", LIB_VERSION)) ) return;
   if( (dos = OpenLibrary((CONST_STRPTR)"dos.library", 33)) ){
     struct Library *DOSBase = dos;

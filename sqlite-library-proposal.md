@@ -182,9 +182,9 @@ The rules that make it so:
   committed list of existing entries and their order, so a program built
   against an older library keeps working with a newer one. Functions
   upstream deprecates stay in place.
-- **Version numbers follow SQLite's.** The library's version and revision
-  are taken from the SQLite release (3.55.0 gives version 55, revision 0),
-  with the project's own build number in the version string, so a client
+- **Version numbers follow SQLite's.** The library's version is
+  SQLite's minor number (3.55.0 gives version 55), and the revision is the
+  project's own, with SQLite's full version in the version string, so a client
   can ask for "at least SQLite 3.50" in `OpenLibrary()`.
 - **An update job in CI.** On a schedule it checks for a new upstream
   release (the download page carries a machine-readable list with
