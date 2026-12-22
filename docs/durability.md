@@ -40,21 +40,22 @@ for each file system and setting, through the ROM's `scsi.device` on the A1200's
 
 | File system | `EXTRA`, ROM `scsi.device` | `EXTRA`, `copperhf.device` | `FULL`, ROM `scsi.device` | `FULL`, `copperhf.device` |
 |---|---|---|---|---|
-| SFS 1.279 | 1 commit lost: 11 runs | none lost | last rolled back: 10 runs; 2 lost: 3 runs | last rolled back: 7 runs |
-| PFS3 (pfs3aio) | 1 commit lost: 4 runs | none lost | last rolled back: 6 runs | last rolled back: 6 runs |
+| SFS 1.279 | 1 commit lost: 9 runs | none lost | last rolled back: 10 runs; 2 lost: 3 runs | last rolled back: 7 runs |
+| PFS3 (pfs3aio) | 1 commit lost: 4 runs | none lost | last rolled back: 6 runs | last rolled back: 3 runs |
 | FFS 40 (ROM) | volume damaged in most runs (below) | the same | the same | the same |
 
 Every SFS and PFS3 database was consistent after every cut. Under `FULL` the last commit may be rolled
 back after a cut on any device ("What the library does" below); only the other losses are a commit
 reported and then missing. All of those were behind the ROM's `scsi.device`. **Behind
 `copperhf.device`, SFS and PFS3 with `EXTRA` kept every transaction reported committed.** On FFS the
-volume validated in 5 of the 26 `copperhf.device` runs (3 `EXTRA`, 2 `FULL`), and none of those lost a
+volume validated in 6 of the 26 `copperhf.device` runs (4 `EXTRA`, 2 `FULL`), and none of those lost a
 reported commit.
 
 How many commits are lost behind the ROM's driver varies with the build of the library, since a change
-in its code moves where in a commit each cut lands: earlier builds lost PFS3's last commit in 4 to 5 of
-13 with `EXTRA` and SFS's in 0 to 2, never more than one. (One SFS `copperhf.device` run's emulator
-was killed from outside after its check had passed; it passed again when rerun.)
+in its code moves where in a commit each cut lands: with `EXTRA`, earlier builds lost PFS3's last commit
+in 4 to 5 of 13 and SFS's in 0 to 11, never more than one. So does how many `FULL` rolls back: the
+build before this one had 6 for PFS3 on `copperhf.device`. (The disk image was made afresh for this
+build too, from the same file systems.)
 
 **SQLite has not been found at fault in any run** (judged on `copperhf.device`, where a lost commit
 fails the run; on IDE only consistency is judged). Every database that could be read was consistent.
@@ -66,10 +67,11 @@ that data was on the disk when it was not: by FFS's flush, and for PFS3 and SFS 
 
 After a cut mid-write, FFS 40 usually leaves its own structures inconsistent. xdftool reports, for
 example, a file whose block count does not match its header. The 3.1 validator cannot repair that, and
-the volume stays "not validated": readable, but every write is refused. In 10 of 13 runs the volume
-did not validate. In 4 to 6 of those the database could not even be read (a disk I/O error from the file
-system). In the 3 that did validate, one database was complete and two lacked the last commit:
-FFS 40's flush returns before the data is written (`docs/locking.md`, Sync).
+the volume stays "not validated": readable, but every write is refused. In 9 to 12 of the 13
+runs, depending on the driver and setting, the volume did not validate. In 2 to 5 of those the database
+could not even be read (a disk I/O error from the file system). Of the 9 runs in all that did validate,
+one, on the IDE with `EXTRA`, lacked the last reported commit. An earlier build lost it in 2 of 3: FFS 40's
+flush returns before the data is written (`docs/locking.md`, Sync).
 
 This is FFS, not SQLite. Do not keep a database you care about on FFS under 3.1.
 
@@ -111,9 +113,9 @@ systems': see "To report upstream" below.
   the journal is what commits a transaction. With `EXTRA`, SQLite asks for that deletion to be made
   durable, and the library sends the file system holding the journal an `ACTION_FLUSH` after deleting
   it (`os_sync_dir`). With `FULL`, the default, the last transaction can be rolled back after a power
-  cut even on a file system that flushes honestly. On `copperhf.device`, `EXTRA` took that from 6 or 7
-  of 13 runs to none; behind the ROM's `scsi.device` the losses that remain come from writes it reported
-  done that had failed.
+  cut even on a file system that flushes honestly. On `copperhf.device`, `EXTRA` took that from 3 (PFS3)
+  and 7 (SFS) of 13 runs to none; behind the ROM's `scsi.device` the losses that remain come from
+  writes it reported done that had failed.
 
 For a program that must lose as little as possible: use `PRAGMA synchronous=EXTRA`, and keep the
 database on SFS or PFS3, not FFS. Behind the ROM's `scsi.device` none of the three can promise that a

@@ -621,7 +621,7 @@ Done so far (design in `docs/interface.md`, `docs/locking.md`, `docs/stack.md`,
   database at once while another dies mid-write, and every write arrives and
   the file passes `integrity_check`. That test found a race in the reaper
   (an interrupt moving a task between exec's lists made a live client look
-  dead), now fixed. sqllogictest: the 68k build passes 55 of 55 sample scripts.
+  dead), now fixed. sqllogictest: the 68k build passes all 550 scripts.
 
 - **Shell** relinked: SQLite's `shell.c`, unchanged, over the library (313 KB
   against 962 KB static); its output matches the host shell's under volamos
