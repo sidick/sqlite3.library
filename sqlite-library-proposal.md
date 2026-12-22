@@ -732,7 +732,7 @@ library); the build (one file, soft float, `-Os`); the recursion limits
 local file systems (they do), whether `SetFileSize()` works (it does), and
 whether SQLite passes a busy result from a failed open (it does).
 Closed by Phase 2: the soft-float routines are written here
-(`src/softfloat.c`, public domain like SQLite); dead-client recovery is
+(`src/softfloat.c`); dead-client recovery is
 designed and tested on Kickstart 3.1; vbcc's 64-bit integers and inline
 library calls work (its client's transcript matches the host's).
 

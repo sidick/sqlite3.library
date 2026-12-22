@@ -157,3 +157,27 @@ $(B)/lib_glue.o: shell/lib_glue.c shell/lib_shell.h $(GENSTAMP)
 $(B)/sqlite3: $(B)/shell_lib.o $(B)/lib_glue.o $(B)/compat.o $(B)/softfloat.o $(B)/libsqlite3.a
 	$(CC) $(CPU) -o $@ $(B)/shell_lib.o $(B)/lib_glue.o $(B)/compat.o $(B)/softfloat.o -Wl,-u,___stkinit -L$(B) -lsqlite3 -lm
 	$(SIZE) $@
+
+# ---- the release archive ---------------------------------------------------------------------------
+# make -f Makefile.amiga dist: build/dist/sqlite3.library-<version>.zip, laid out to be unpacked onto a disk
+# (Libs/, C/) with the developer files (headers, link library, SFD) under Developer/.
+LIBVER   = $(shell sed -n 's/^\#define LIB_VERSION  *//p' src/version.h).$(shell sed -n 's/^\#define LIB_REVISION *//p' src/version.h)
+DISTNAME = sqlite3.library-$(LIBVER)
+DISTDIR  = build/dist/$(DISTNAME)
+DISTZIP  = build/dist/$(DISTNAME).zip
+STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
+
+.PHONY: dist
+dist: $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE README.md
+	rm -rf build/dist; mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
+	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Docs
+	$(STRIP) -o $(DISTDIR)/Libs/sqlite3.library $(B)/sqlite3.library
+	$(STRIP) -o $(DISTDIR)/C/sqlite3 $(B)/sqlite3
+	cp $(B)/libsqlite3.a $(DISTDIR)/Developer/lib/
+	cp $(GEN)/sqlite3.h $(DISTDIR)/Developer/include/
+	cp -R $(GEN)/inline $(GEN)/proto $(GEN)/clib $(GEN)/lvo $(DISTDIR)/Developer/include/
+	cp $(GEN)/sqlite3.sfd $(DISTDIR)/Developer/sfd/
+	cp docs/*.md $(DISTDIR)/Docs/
+	cp LICENSE README.md SQLITE_VERSION $(DISTDIR)/
+	cd build/dist && zip -qr -X $(DISTNAME).zip $(DISTNAME)
+	@echo "$(DISTZIP)"; unzip -l $(DISTZIP)
