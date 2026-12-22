@@ -1,0 +1,24 @@
+name: sqlite-version
+
+# Opens an issue when sqlite.org has a newer SQLite than SQLITE_VERSION. GitHub stops scheduled workflows in a
+# public repository after 60 days without activity: start it again from the Actions tab.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: sqlite-version
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/check-sqlite.py --create
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -72,6 +72,9 @@ used (`sqlite3_macros.h`), named `SQLITE3_LP...`, and `tools/sfdc-macros.sed` pu
 
 ## Updating for a new SQLite
 
+A daily job (`.github/workflows/sqlite-version.yml`) opens an issue when sqlite.org has a newer version, with the new
+values for `SQLITE_VERSION`. `tools/check-sqlite.py` does the same check by hand, and only prints.
+
 For a new minor version, set `LIB_VERSION` in `src/version.h` to it and `LIB_REVISION` to 0; for a patch release, add
 one to `LIB_REVISION` (see "Versions"). Set `LIB_DATE` for every release. The release files name the versions too: `make dist` stops at those that are
 out of date.
