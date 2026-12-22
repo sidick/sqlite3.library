@@ -172,7 +172,7 @@ def parse_param(text, idx):
         return Param(text, None)
     name = toks[-1]
     ctype = re.sub(r"\b%s\b\s*$" % name, "", text).strip()
-    return Param(ctype.replace(" *", " *").rstrip(), name)
+    return Param(ctype, name)
 
 
 def parse_header(path):
@@ -185,7 +185,7 @@ def parse_header(path):
     funcs = {}
     for m in pat.finditer(t):
         name = m.group(2)
-        ret = " ".join(m.group(1)[: -len(name)].split()).replace(" *", " *")
+        ret = " ".join(m.group(1)[: -len(name)].split())
         ret = stars(ret)
         args = " ".join(m.group(3).split())
         params, variadic = [], False

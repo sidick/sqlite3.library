@@ -9,7 +9,9 @@
 #   @function(names of the arguments, in order) = name of the result
 #   the purpose, on one line
 #   name -- ...        describes one argument or result here, instead of the glossary
-#   NOTE ...           one paragraph of NOTES
+#   NOTE ...           one paragraph of NOTES. If upstream describes the function together with others, it is also
+#                      on the page that has the description, after this function's name: write it to be read there
+#                      too. Only "See x()." and "See x() for the rest." are left out of x's page
 #
 # The generator refuses a function that is missing here, one that does not exist, a wrong number of arguments
 # and an argument nobody describes.

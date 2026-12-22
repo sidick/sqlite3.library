@@ -299,14 +299,14 @@ class Render:
         return self.out
 
 
-def render(text, links):
+def render(text, links, name):
     # ^ marks a statement that upstream's tests cover; ^( ... )^ marks several.
     text = re.sub(r"\)\^", "", text)
     text = re.sub(r"\^\(", "", text).replace("^", "")
     text = unlink(text, links)
     # Upstream writes a "less than" as an entity, so any other < is a tag nobody taught Render.
     for m in re.finditer(r"<[/!A-Za-z][^\n]{0,30}", TAG.sub("", text)):
-        error("unknown tag in upstream's comment: %s", m.group(0))
+        error("%s: unknown tag in upstream's comment: %s", name, m.group(0))
     return Render(WIDTH - len(BODY)).run(text)
 
 
@@ -383,6 +383,7 @@ class Page:
             error("%s: it returns %s, but autodoc.txt gives %s", func.name, func.ret, doc.result or "no result")
         self.entry = genif.make_entry(func)
         self.vector = self.entry.name if self.entry else genif.VARARGS_FORM[func.name]
+        self.callbacks = any(p.fnptr or CALLBACK_STRUCTS.search(p.ctype) for p in func.params)
         self.offset = bias.get(self.vector)
         if self.offset is None:
             error("%s: its vector %s is not in the entry list", func.name, self.vector)
@@ -483,8 +484,12 @@ def main():
     blocks = {}
     for p in sorted(pages.values(), key=lambda p: p.func.span):
         start, title, text = comment_of(raw, p.func)
-        blocks.setdefault(start, (title, text, []))[2].append(p)
-    group = {p.name: b for b in blocks.values() for p in b[2]}
+        if start not in blocks:
+            links = []
+            title = " ".join(render(title, [], p.name))
+            blocks[start] = (title, render(text, links, p.name), links, [])
+        blocks[start][3].append(p)
+    group = {p.name: b for b in blocks.values() for p in b[3]}
 
     toc = ["TABLE OF CONTENTS", "", LIB + "/--background--"] + ["%s/%s" % (LIB, n) for n in pages]
     out = ["\n".join(toc) + "\n"]
@@ -492,13 +497,12 @@ def main():
     used = set()
     for n, p in pages.items():
         f, d = p.func, p.doc
-        title, text, mates = group[n]
-        links = []
-        body = render(text, links)      # for the links, even where the text itself is not shown
+        title, body, links, mates = group[n]
+        first = mates[0] is p
         page = [heading(n), ""]
         section(page, "NAME", fold("%s -- %s" % (n, d.purpose), BODY, BODY + "    "))
         section(page, "SYNOPSIS", p.synopsis(pages))
-        if mates[0] is p:
+        if first:
             section(page, "FUNCTION", [(BODY + l).rstrip() for l in [title, ""] + body])
         else:
             section(page, "FUNCTION", fold("See %s(), which describes this function too (\"%s\")." % (mates[0].name, title)))
@@ -509,13 +513,17 @@ def main():
         for i in set(d.items) - set(d.args) - {d.result}:
             error("%s: %s is described, but not an argument or the result", n, i)
         notes = list(d.notes)
-        if any(q.fnptr or CALLBACK_STRUCTS.search(q.ctype) for q in f.params):
-            notes.append(CALLBACK_NOTE)
-        if mates[0] is p:
+        if first:
             # What is particular to the others belongs beside the text that describes them.
-            for t in dict.fromkeys(t for m in mates[1:] for t in m.doc.notes
-                                   if t not in d.notes and not t.startswith("See %s()" % n)):
-                notes.append("%s: %s" % (", ".join(m.name + "()" for m in mates[1:] if t in m.doc.notes), t))
+            for t in dict.fromkeys(t for m in mates for t in m.doc.notes):
+                others = ", ".join(m.name + "()" for m in mates[1:] if t in m.doc.notes)
+                if t in d.notes and others:
+                    notes[notes.index(t)] += " This goes for %s too." % others
+                elif others and t not in ("See %s()." % n, "See %s() for the rest." % n):
+                    notes.append("%s: %s" % (others, t))
+        if p.callbacks or (first and any(m.callbacks for m in mates)):
+            notes.append(CALLBACK_NOTE)
+        if first:
             gone = [l for l in dict.fromkeys(links) if l in funcs and l not in exported]
             if gone:
                 notes.append("Mentioned above, but not in this library: %s." % ", ".join(g + "()" for g in gone))
