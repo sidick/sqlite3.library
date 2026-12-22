@@ -18,7 +18,7 @@ generated library interface.
 | `build/amiga/sqlite3` | SQLite's own shell, unchanged, using the library: about a third the size of the static one. |
 | `build/amiga/sqlite3-static` | The same shell with SQLite linked in. |
 | `build/amiga/libsqlite3.a` | A link library: opens `sqlite3.library` at start-up, so a program needs no `OpenLibrary()` of its own. |
-| `build/gen/` | The client header `sqlite3.h` and the `inline/` headers it includes (gcc and vbcc), with `proto/`, `clib/` and `lvo/`. |
+| `build/gen/` | The client header `sqlite3.h` and the `inline/` headers it includes (gcc and vbcc), with `proto/` and `lvo/`. |
 | `interface/sqlite3.sfd` | The library's interface. Other compilers' stubs and pragmas can be made from it with `sfdc`. |
 
 ## Building

@@ -4,7 +4,7 @@ CFLAGS  = -O2 -g -std=c99 -D_GNU_SOURCE -Wall -Wno-unused-parameter -Wno-missing
           -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h
 B       = build/host
 
-.PHONY: test-abi-volamos test-shell-volamos test-softfloat-68k test-host test-lockmgr test-localtime test-softfloat test-softfloat-full test-tsan test-asan clean
+.PHONY: test-abi-volamos test-link-client test-shell-volamos test-softfloat-68k test-host test-lockmgr test-localtime test-softfloat test-softfloat-full test-tsan test-asan clean
 test-host: test-lockmgr test-localtime test-softfloat $(B)/vfs_test
 	$(B)/vfs_test
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ] && command -v volamos >/dev/null; then $(MAKE) test-softfloat-68k; else echo 'test-softfloat-68k skipped: needs the 68k toolchain and volamos'; fi
@@ -126,7 +126,7 @@ VFSOBJS = test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c
 # What the generator writes. One that is missing makes it run again (by existence, not time). The generator
 # writes a file only when its content changes, so after a run that changed nothing the files keep their times.
 GENOUT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/lib_entries.c $(GEN)/lib_entries.h $(GEN)/lib_table.inc \
-         $(GEN)/inline/sqlite3_fp.h $(GEN)/host_calls.h
+         $(GEN)/inline/sqlite3_fp.h $(GEN)/proto/sqlite3.h $(GEN)/host_calls.h
 gen: $(GEN)/.stamp
 $(GEN)/.stamp: $(SQLITE)/sqlite3.h interface/entries.txt interface/excluded.txt tools/genif.py interface/defined.txt \
   $(if $(filter-out $(wildcard $(GENOUT)),$(GENOUT)),FORCE)
@@ -195,7 +195,7 @@ update-interface: gen
 SFDCBIN = $(TOOLCHAIN)/bin/sfdc
 SFDC    = $(SFDCBIN) --target=m68k-amigaos -q
 SFDCVBCC = $(SFDCBIN) -q --target=m68kvbcc-unknown-amigaos
-SFDCOUT = $(GEN)/inline/sqlite3.h $(GEN)/clib/sqlite3_protos.h $(GEN)/proto/sqlite3.h $(GEN)/lvo/sqlite3_lib.i \
+SFDCOUT = $(GEN)/inline/sqlite3.h $(GEN)/clib/sqlite3_protos.h $(GEN)/lvo/sqlite3_lib.i \
           $(GEN)/inline/sqlite3_vbcc.h
 .PHONY: gen gen-sfdc test-abi-68k
 # The client headers sfdc makes from the SFD. The stamp is the one thing that says "the headers a client
@@ -207,14 +207,13 @@ SFDCFORCE = FORCE
 endif
 # What a client includes of the generator's output (the library's own files are tracked by its objects, and
 # host_calls.h is for the host tests). Each depends on gen's stamp, so gen runs first.
-GENCLIENT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/inline/sqlite3_fp.h
+GENCLIENT = $(GEN)/sqlite3.h $(GEN)/sqlite3.sfd $(GEN)/inline/sqlite3_fp.h $(GEN)/proto/sqlite3.h
 gen-sfdc: $(GEN)/.sfdc-stamp
 $(GEN)/.sfdc-stamp: $(GENCLIENT) $(SFDCBIN) $(SFDCFORCE)
 	@rm -f $@          # first, as for gen's stamp
-	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/proto $(GEN)/lvo
+	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/lvo
 	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
-	$(SFDC) --mode=proto  -o $(GEN)/proto/sqlite3.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i $(GEN)/sqlite3.sfd
 	$(SFDCVBCC) --mode=macros -o $(GEN)/inline/sqlite3_vbcc.h $(GEN)/sqlite3.sfd
 	@echo '$(strip $(SFDC) / $(SFDCVBCC))' > $@
@@ -239,11 +238,7 @@ check-defined: build/amiga/sqlite3.o
 test-abi-volamos: gen-sfdc $(B)/abi_ref
 	$(B)/abi_ref > $(B)/abi_ref.out
 	$(MAKE) -f Makefile.amiga build/amiga/sqlite3.library build/amiga/abi_client build/amiga/abi_client_vbcc build/amiga/link_client build/amiga/stack_setting
-	@mkdir -p build/vlib && cp build/amiga/sqlite3.library build/vlib/
-	@(cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib amiga/link_client) > $(B)/link_client.out 2>&1 \
-	  && grep -qx 'step 101: text-42 81985529216486895 5' $(B)/link_client.out \
-	  && echo 'abi: link_client (libsqlite3.a: auto-open, bare sqlite3_free as a destructor) as expected' \
-	  || { echo 'abi: link_client failed or gave the wrong answer:'; cat $(B)/link_client.out; exit 1; }
+	@$(MAKE) -s test-link-client
 	@for c in abi_client abi_client_vbcc; do \
 	  (cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib amiga/$$c) > $(B)/$$c.out 2>&1; rc=$$?; \
 	  diff $(B)/abi_ref.out $(B)/$$c.out > /dev/null && [ $$rc -eq 0 ] && echo "abi: $$c (68k, volamos, 4 KB stack) identical to the host reference" \
@@ -259,9 +254,17 @@ test-abi-volamos: gen-sfdc $(B)/abi_ref
 	@out=$$(cd build && volamos --cpu 68020 --ram 3M --stack 1M --libs-dir vlib -V ENV:venv amiga/stack_setting 900 1024) \
 	  && echo "abi: ... and a caller with 1 MB of its own stays on it: $$out" || { echo "abi: stack setting fallback, big caller: $$out"; exit 1; }
 
-# LIB68K and SHELL68K: the files under test, relative to here (make -f Makefile.amiga test-dist gives those of the release archive).
+# LIB68K, SHELL68K and LINK68K: the files under test, relative to here (make -f Makefile.amiga test-dist gives those of the release archive).
 LIB68K   = build/amiga/sqlite3.library
 SHELL68K = build/amiga/sqlite3
+LINK68K  = build/amiga/link_client
+# Runs a link_client that is already built.
+test-link-client:
+	@mkdir -p $(B) build/vlib && cp $(LIB68K) build/vlib/sqlite3.library
+	@(cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib ../$(LINK68K)) > $(B)/link_client.out 2>&1 \
+	  && grep -qx 'step 101: text-42 81985529216486895 5' $(B)/link_client.out \
+	  && echo 'abi: link_client (libsqlite3.a: auto-open, bare sqlite3_free as a destructor) as expected' \
+	  || { echo 'abi: link_client failed or gave the wrong answer:'; cat $(B)/link_client.out; exit 1; }
 test-shell-volamos: $(B)/sqlite3-ours
 	$(MAKE) -f Makefile.amiga build/amiga/sqlite3.library build/amiga/sqlite3
 	@mkdir -p build/vlib && cp $(LIB68K) build/vlib/sqlite3.library
