@@ -3,6 +3,8 @@ SQLITE  = third_party/sqlite
 CFLAGS  = -O2 -g -std=c99 -D_GNU_SOURCE -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -I$(SQLITE) \
           -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h
 B       = build/host
+include toolchain.mk
+$(shell mkdir -p $(B))
 
 .PHONY: test-abi-volamos test-link-client test-shell-volamos test-softfloat-68k test-host test-lockmgr test-localtime test-softfloat test-softfloat-full test-tsan test-asan clean
 test-host: test-lockmgr test-localtime test-softfloat $(B)/vfs_test
@@ -108,7 +110,6 @@ slt-host: $(SLTB)/runner-stock $(SLTB)/runner-amiga
 # test/shell_test.sql through both. AmigaOS has one output stream, so the 68k shell's error lines are
 # told from the rest by how they start and compared with the host's stderr.
 $(B)/shell.o: $(SQLITE)/shell.c src/amiga_sqlite_config.h
-	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -w -include amiga_sqlite_config.h -Dmain=sqlite_shell_main -c -o $@ $<
 $(B)/sqlite3-ours: $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o src/*.h
 	$(CC) $(CFLAGS) -o $@ $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o -lpthread
@@ -117,8 +118,6 @@ $(B)/sqlite3-ours: $(B)/shell.o shell/shell_main.c test/os_posix.c src/amivfs.c 
 # One client program, built against upstream's header and against the generated
 # one; the generated one calls the library entries with 64-bit values and doubles
 # split into halves. The transcripts must be identical.
-# The second is where the amiga-dev image (ghcr.io/sidick/amiga-dev) has it.
-TOOLCHAIN ?= $(firstword $(wildcard /opt/m68k-amigaos-gcc-16.2 /opt/amiga-16.2) /opt/m68k-amigaos-gcc-16.2)
 GEN     = build/gen
 GENIF   = python3 tools/genif.py --header $(SQLITE)/sqlite3.h --entries interface/entries.txt \
           --excluded interface/excluded.txt --sfd $(GEN)/sqlite3.sfd --defined interface/defined.txt
@@ -245,7 +244,7 @@ dist:
 	$(MAKE) -f Makefile.amiga dist
 .PHONY: check-defined
 check-defined: build/amiga/sqlite3.o
-	$(TOOLCHAIN)/bin/m68k-amigaos-nm --defined-only $< | awk '$$2~/[TDBR]/{print $$3}' | sed 's/^_//' | LC_ALL=C sort | diff - interface/defined.txt && echo "defined.txt matches the 68k object"
+	$(TOOLCHAIN)/bin/m68k-amigaos-nm --defined-only $< | awk '$$2~/[TDBR]/{print $$3}' | sed 's/^_//' | sort | diff - interface/defined.txt && echo "defined.txt matches the 68k object"
 
 # The boundary client built with gcc and with vbcc, run against the real 68k library under volamos with a 4 KB
 # stack, and compared with the host reference. (tools/test-lib-on-amigaos.sh does the same on Kickstart 3.1.)

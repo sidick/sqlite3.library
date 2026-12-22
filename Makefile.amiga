@@ -1,11 +1,12 @@
 # Amiga build with the native cross compiler. The host tests are in Makefile.
-# The second is where the amiga-dev image (ghcr.io/sidick/amiga-dev) has it.
-TOOLCHAIN ?= $(firstword $(wildcard /opt/m68k-amigaos-gcc-16.2 /opt/amiga-16.2) /opt/m68k-amigaos-gcc-16.2)
+include toolchain.mk
 CC        = $(TOOLCHAIN)/bin/m68k-amigaos-gcc
 SIZE      = $(TOOLCHAIN)/bin/m68k-amigaos-size
 SQLITE    = third_party/sqlite
 B         = build/amiga
 $(shell mkdir -p $(B))
+# Nothing an earlier compiler made is kept: no rule depends on the compiler.
+$(if $(wildcard $(CC)),$(shell find $(B) -type f ! -newer $(CC) -exec rm -f {} +))
 # One library file for every 68020+: soft float, -Os (measured: FPU code gains almost nothing).
 CPU       = -m68020-60 -msoft-float -noixemul
 CFLAGS    = -Os $(CPU) -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -I$(SQLITE)
@@ -172,20 +173,29 @@ DISTREADME = release/sqlite3_library.readme
 # it is built (the one in the amiga-dev image; needs git, autoconf and automake).
 LHA_REPO   = https://github.com/jca02266/lha.git
 LHA_COMMIT = a1df017f297c4092dfab1deaf76340d014b765c7
-LHA       ?= $(if $(findstring LHa for UNIX,$(shell lha --version 2>&1)),lha,build/tools/lha)
+LHABUILT   = build/tools/lha-$(LHA_COMMIT)
+ifneq (,$(filter dist test-dist,$(MAKECMDGOALS)))
+ifndef LHA
+LHA := $(if $(findstring LHa for UNIX,$(shell lha --version 2>&1)),lha,$(LHABUILT))
+endif
+endif
 DISTHEADERS = inline/sqlite3.h inline/sqlite3_macros.h inline/sqlite3_vbcc.h proto/sqlite3.h clib/sqlite3_protos.h lvo/sqlite3_lib.i
 STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
 
 .PHONY: dist dist-remove test-dist
 dist-remove:
-	rm -rf build/dist
-build/tools/lha:
+	rm -rf $(DISTDIR) $(DISTLHA) build/dist/$(notdir $(DISTREADME))
+# (Not with the 68k CC and CFLAGS, which make passes on if the caller has them in the environment.)
+$(LHABUILT):
 	rm -rf build/tools/lha-src; mkdir -p build/tools/lha-src
 	cd build/tools/lha-src && git init -q && git fetch -q --depth 1 $(LHA_REPO) $(LHA_COMMIT) && git checkout -q FETCH_HEAD && \
-	  { autoreconf -fi && ./configure && $(MAKE); } > ../lha.log 2>&1 || { tail -20 ../lha.log; exit 1; }
+	  { env -u CC -u CFLAGS -u CPPFLAGS -u LDFLAGS -u MAKEFLAGS sh -c 'autoreconf -fi && ./configure && make' > ../lha.log 2>&1 || \
+	    { tail -20 ../lha.log; exit 1; }; }
 	mv build/tools/lha-src/src/lha $@; rm -rf build/tools/lha-src
-dist: dist-remove $(filter build/tools/lha,$(LHA)) $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt $(DISTREADME) examples/notes.c
+dist: dist-remove $(filter $(LHABUILT),$(LHA)) $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt $(DISTREADME) examples/notes.c
 	@grep -q "^Version:  *$(LIBVER)\$$" $(DISTREADME) || { echo "dist: $(DISTREADME) is not for version $(LIBVER)"; exit 1; }
+	@v="SQLite $$(sed -n 's/^.define SQLITE_VERSION  *"\(.*\)"/\1/p' $(SQLITE)/sqlite3.h)"; for f in $(DISTREADME) src/version.h; do \
+	  [ "$$(grep -o 'SQLite 3\.[0-9.]*[0-9]' $$f | sort -u)" = "$$v" ] || { echo "dist: $$f does not say $$v"; exit 1; }; done
 	@$(MAKE) -s -f Makefile check-interface
 	mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
 	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Developer/examples $(DISTDIR)/Docs

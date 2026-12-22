@@ -8,12 +8,14 @@ dest=third_party/sqlite
 sums() { (cd $dest && openssl dgst -sha3-256 sqlite3.c sqlite3.h sqlite3ext.h shell.c); }
 if [ -f $dest/.sums ] && [ "$(cat $dest/.version 2>/dev/null)" = "$SQLITE_NUM" ]; then
   [ "$(sums 2>/dev/null)" = "$(cat $dest/.sums)" ] && exit 0
-  echo "the files in $dest are not as published: fetching them again" >&2
+  echo "the files in $dest are not as published: unpacking them again" >&2
 fi
 mkdir -p $dest third_party/.dl
 zip=third_party/.dl/sqlite-amalgamation-$SQLITE_NUM.zip
-curl -sS -L -o $zip https://sqlite.org/$SQLITE_YEAR/sqlite-amalgamation-$SQLITE_NUM.zip
-got=$(openssl dgst -sha3-256 $zip | awk '{print $NF}')
+ziphash() { openssl dgst -sha3-256 $zip | awk '{print $NF}'; }
+[ -f $zip ] && [ "$(ziphash)" = "$SQLITE_SHA3" ] ||
+  curl -sS -L -o $zip https://sqlite.org/$SQLITE_YEAR/sqlite-amalgamation-$SQLITE_NUM.zip
+got=$(ziphash)
 [ "$got" = "$SQLITE_SHA3" ] || { echo "hash mismatch for $zip: $got" >&2; rm -f $zip; exit 1; }
 python3 - $zip $dest <<'EOF'
 import os, sys, zipfile
