@@ -214,6 +214,8 @@ $(GEN)/.sfdc-stamp: $(GENCLIENT) tools/sfdc-macros.sed $(SFDCBIN) $(SFDCFORCE)
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/lvo
 	$(SFDC) --mode=macros -o $@.tmp $(GEN)/sqlite3.sfd
 	@sed -f tools/sfdc-macros.sed $@.tmp > $(GEN)/inline/sqlite3.h && rm $@.tmp
+	@grep -q '<inline/sqlite3_macros.h>' $(GEN)/inline/sqlite3.h && ! grep -Eq 'inline/macros.h|[^_]LP[0-9]' $(GEN)/inline/sqlite3.h || \
+	  { echo "tools/sfdc-macros.sed does not match this sfdc's output"; exit 1; }
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i $(GEN)/sqlite3.sfd
 	$(SFDCVBCC) --mode=macros -o $(GEN)/inline/sqlite3_vbcc.h $(GEN)/sqlite3.sfd

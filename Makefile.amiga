@@ -166,6 +166,7 @@ LIBVER  := $(shell sed -n 's/^\#define LIB_VERSION  *//p' src/version.h).$(shell
 DISTNAME = sqlite3.library-$(LIBVER)
 DISTDIR  = build/dist/$(DISTNAME)
 DISTZIP  = build/dist/$(DISTNAME).zip
+DISTHEADERS = inline/sqlite3.h inline/sqlite3_macros.h inline/sqlite3_vbcc.h proto/sqlite3.h clib/sqlite3_protos.h lvo/sqlite3_lib.i
 STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
 
 .PHONY: dist dist-remove test-dist
@@ -179,7 +180,8 @@ dist: dist-remove $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP
 	$(STRIP) -o $(DISTDIR)/C/sqlite3 $(B)/sqlite3
 	cp $(B)/libsqlite3.a $(DISTDIR)/Developer/lib/
 	cp $(GEN)/sqlite3.h $(DISTDIR)/Developer/include/
-	cp -R $(GEN)/inline $(GEN)/proto $(GEN)/clib $(GEN)/lvo $(DISTDIR)/Developer/include/
+	@# by name: build/gen can hold files an older generator made
+	for f in $(DISTHEADERS); do mkdir -p $(DISTDIR)/Developer/include/$${f%/*} && cp $(GEN)/$$f $(DISTDIR)/Developer/include/$$f || exit 1; done
 	cp $(GEN)/sqlite3.sfd $(DISTDIR)/Developer/sfd/
 	cp docs/*.md $(GEN)/not-exported.txt $(DISTDIR)/Docs/
 	cp LICENSE THIRD-PARTY-NOTICES release/README.txt SQLITE_VERSION $(DISTDIR)/
@@ -215,14 +217,14 @@ test-dist: dist $(if $(wildcard $(TOOLCHAIN)/bin/vc),$(B)/vbcc.config)
 	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -o build/dist-test/abi_client_gcc build/dist-test/abi_client_gcc.c -lm
 	@$(MAKE) -s -f Makefile build/host/abi_ref && build/host/abi_ref > build/dist-test/abi_ref.out
 	@$(call run-client,abi_client_gcc); echo "dist: a gcc client whose library base is a function call prints what the host's does"
-	@# inline/sqlite3.h by itself
+	@# inline/sqlite3.h without sqlite3.h: it finds its own call macros (the types are the client's to declare)
 	@printf '%s\n' '#include <exec/types.h>' 'extern struct Library *SQLite3Base;' '#include <inline/sqlite3.h>' \
 	  'int f(void){ return sqlite3_libversion_number(); }' > build/dist-test/inline.c
 	$(CC) -Os $(CPU) -Wall -Werror -I$(UNPACKED)/Developer/include -c -o build/dist-test/inline.o build/dist-test/inline.c
 	@if [ ! -x $(TOOLCHAIN)/bin/vc ]; then echo 'dist: vbcc check skipped: no vc in the toolchain'; exit 0; fi; \
 	{ echo '#include <proto/sqlite3.h>'; cat test/abi_client.c; } > build/dist-test/abi_client.c; \
 	vbcc() { out=$$($(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(UNPACKED)/Developer/include "$$@" 2>&1) && \
-	  ! echo "$$out" | grep -q 'in line .* of ".*sqlite3' || { echo "dist: vbcc failed or warned:"; echo "$$out"; exit 1; }; }; \
+	  ! echo "$$out" | grep -q 'in line .* of ".*sqlite3' || { echo "dist: vbcc failed or warned:"; echo "$$out"; exit 1; }; [ -z "$$out" ] || echo "$$out"; }; \
 	vbcc -o build/dist-test/abi_client_vbcc build/dist-test/abi_client.c -lmieee; \
 	vbcc -c -o build/dist-test/nolibbase_vbcc.o build/dist-test/nolibbase.c; \
 	$(call run-client,abi_client_vbcc); echo "dist: a vbcc client built with the archive's headers prints what the host's does"

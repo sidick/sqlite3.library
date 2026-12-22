@@ -540,7 +540,6 @@ struct Library;
 extern struct Library *SQLite3Base;  /* set by OpenLibrary("sqlite3.library", ...) */
 #  endif
 #  include <proto/exec.h>
-#  include <inline/sqlite3_macros.h> /* its call macros (generated) */
 #  include <inline/sqlite3.h>        /* sfdc --mode=macros output */
 #endif
 
