@@ -72,9 +72,19 @@ used (`sqlite3_macros.h`), named `SQLITE3_LP...`, and `tools/sfdc-macros.sed` pu
 
 ## Updating for a new SQLite
 
-For a new minor version, set `LIB_VERSION` in `src/version.h` to it and `LIB_REVISION` to 0; for a patch release, add
-one to `LIB_REVISION` (see "Versions"). Set `LIB_DATE` for every release. The release files name the versions too: `make dist` stops at those that are
-out of date.
+A daily job (`.github/workflows/sqlite-version.yml`) opens an issue when sqlite.org has a newer version, with the new
+values for `SQLITE_VERSION`. `tools/check-sqlite.py` does the same check by hand, and only prints.
+
+1. Put the new values in `SQLITE_VERSION`, and run `tools/fetch-sqlite.sh`.
+2. In `src/version.h`, for a new minor version set `LIB_VERSION` to it and `LIB_REVISION` to 0; for a patch release, add
+   one to `LIB_REVISION` (see "Versions"). Set `LIB_DATE` for every release.
+3. Run `make update-defined` (it needs the cross toolchain) and look at what changed in `interface/defined.txt`. This comes
+   before `make gen`, which ignores functions that are not in that file.
+4. Run `make gen`, and put each function it lists in `entries.txt` or `excluded.txt`, as below. A new entry needs its text
+   in `interface/autodoc.txt`. Then `make update-interface` accepts the new SFD, and `make check-interface` checks it all.
+5. Change the versions in `README.md`, `release/` and `interface/autodoc.txt`. `make dist` stops at those that are out of
+   date.
+6. Run `make test-host` and `make -f Makefile.amiga test-dist`.
 
 `make gen` stops with a list if the header has a function in neither list. `python3 tools/genif.py ... --update`
 appends new ones to `entries.txt` (in header order), for a new minor version only: one that appears in a patch
