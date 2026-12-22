@@ -6,9 +6,16 @@ SQLITE    = third_party/sqlite
 B         = build/amiga
 $(shell mkdir -p $(B))
 # What everything compiled here depends on besides its sources: these settings, and the toolchain itself. TOOLSTAMP
-# holds the checksums of its programs and libraries, and is written only when they (or TOOLCHAIN) change.
+# identifies it, and is written only when it (or TOOLCHAIN) changes. That is looked at here, not in a rule that always
+# runs, so that make -n does not take everything for out of date.
 TOOLSTAMP = $(B)/.toolchain
 SETTINGS  = Makefile.amiga toolchain.mk $(TOOLSTAMP)
+MAKESTAMP = python3 tools/toolchain-stamp.py '$(TOOLCHAIN)' $(TOOLSTAMP)
+ifneq (,$(wildcard $(CC)))
+$(shell $(MAKESTAMP))
+else
+.PHONY: $(TOOLSTAMP)
+endif
 # One library file for every 68020+: soft float, -Os (measured: FPU code gains almost nothing).
 CPU       = -m68020-60 -msoft-float -noixemul
 CFLAGS    = -Os $(CPU) -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -I$(SQLITE)
@@ -16,7 +23,7 @@ SQLCFLAGS = $(CFLAGS) -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h -w
 
 OBJS = $(B)/sqlite3.o $(B)/softfloat.o $(B)/os_time.o $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o
 
-.PHONY: all clean FORCE
+.PHONY: all clean
 all: $(B)/sqlite3.library $(B)/sqlite3 $(B)/sqlite3-static $(B)/amiga_test $(B)/launcher $(B)/slt $(B)/exit_test
 
 $(B)/sqlite3.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h $(SETTINGS)
@@ -68,10 +75,9 @@ clean:
 	rm -rf build/amiga
 	mkdir -p $(B)       # as above: a goal after clean needs it
 
-$(TOOLSTAMP): FORCE
-	@{ echo '$(TOOLCHAIN)'; cksum $(CC) $$(for p in cc1 as ld; do $(CC) -print-prog-name=$$p; done; \
-	  for l in libgcc.a libc.a libm.a; do $(CC) $(CPU) -print-file-name=$$l; done); } > $@.new; \
-	  if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
+# after clean, or to say that there is no toolchain (then it is phony, and what it held is kept)
+$(TOOLSTAMP):
+	@$(MAKESTAMP)
 
 # ---- sqlite3.library ------------------------------------------------------------------------
 # The generated files (build/gen) are made on demand by the host Makefile. lib_main.o must come first: its first
@@ -186,13 +192,14 @@ endif
 DISTHEADERS = inline/sqlite3.h inline/sqlite3_macros.h inline/sqlite3_vbcc.h proto/sqlite3.h clib/sqlite3_protos.h lvo/sqlite3_lib.i
 STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
 
-.PHONY: dist dist-check dist-remove test-dist
-# before anything is removed or built
-dist-check:
+.PHONY: dist dist-files dist-remove test-dist
+# The .readme is checked before anything is removed or built (a make of its own: prerequisites can run side by side).
+dist:
 	@grep -q "^Version:  *$(LIBVER)\$$" $(DISTREADME) || { echo "dist: $(DISTREADME) is not for version $(LIBVER)"; exit 1; }
 	@v="SQLite $$(sed -n 's/^.define SQLITE_VERSION  *"\(.*\)"/\1/p' $(SQLITE)/sqlite3.h)"; \
 	  [ "$$(grep -o 'SQLite 3\.[0-9.]*[0-9]' $(DISTREADME) | sort -u)" = "$$v" ] || { echo "dist: $(DISTREADME) does not say $$v"; exit 1; }
-dist-remove: dist-check
+	@$(MAKE) -f Makefile.amiga dist-files LHA='$(LHA)'
+dist-remove:
 	rm -rf $(DISTDIR) $(DISTLHA) build/dist/$(notdir $(DISTREADME))
 # (In a clean environment: make passes on this makefile's CC and CFLAGS, the 68k ones, if the caller has them set.)
 $(LHABUILT):
@@ -201,7 +208,7 @@ $(LHABUILT):
 	  { env -i PATH="$$PATH" HOME="$$HOME" sh -c 'autoreconf -fi && ./configure && $(MAKE_COMMAND)' > ../lha.log 2>&1 || \
 	    { tail -20 ../lha.log; exit 1; }; }
 	mv build/tools/lha-src/src/lha $@; rm -rf build/tools/lha-src
-dist: dist-remove $(filter $(LHABUILT),$(LHA)) $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt $(DISTREADME) examples/notes.c
+dist-files: dist-remove $(filter $(LHABUILT),$(LHA)) $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt $(DISTREADME) examples/notes.c
 	@$(MAKE) -s -f Makefile check-interface
 	mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
 	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Developer/examples $(DISTDIR)/Docs
