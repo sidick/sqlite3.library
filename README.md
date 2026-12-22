@@ -37,6 +37,7 @@ make test-host                                       # host tests (more run when
 
 `make -f Makefile.amiga dist` makes `build/dist/sqlite3.library-<version>.zip`: `Libs/sqlite3.library` and
 `C/sqlite3` (both stripped) to copy onto a disk, and under `Developer/` the headers, `libsqlite3.a` and the SFD.
+`make -f Makefile.amiga test-dist` also runs the shell test on the archive's files (needs volamos).
 
 `Makefile` holds the host build and tests. `Makefile.amiga` holds the 68k build.
 
@@ -130,4 +131,5 @@ Two setups can lose one:
 ## Licence
 
 This project's own code is under the [MIT licence](LICENSE). SQLite, which the library contains unchanged, is in
-the public domain.
+the public domain. The binaries also contain small parts of the compiler's run-time libraries: see
+[THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).

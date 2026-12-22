@@ -167,8 +167,8 @@ DISTDIR  = build/dist/$(DISTNAME)
 DISTZIP  = build/dist/$(DISTNAME).zip
 STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
 
-.PHONY: dist
-dist: $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE README.md
+.PHONY: dist test-dist
+dist: $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES README.md
 	rm -rf $(DISTDIR) $(DISTZIP); mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
 	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Docs
 	$(STRIP) -o $(DISTDIR)/Libs/sqlite3.library $(B)/sqlite3.library
@@ -178,6 +178,13 @@ dist: $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE RE
 	cp -R $(GEN)/inline $(GEN)/proto $(GEN)/clib $(GEN)/lvo $(DISTDIR)/Developer/include/
 	cp $(GEN)/sqlite3.sfd $(DISTDIR)/Developer/sfd/
 	cp docs/*.md $(DISTDIR)/Docs/
-	cp LICENSE README.md SQLITE_VERSION $(DISTDIR)/
+	cp LICENSE THIRD-PARTY-NOTICES README.md SQLITE_VERSION $(DISTDIR)/
 	cd build/dist && zip -qr -X $(DISTNAME).zip $(DISTNAME)
 	@echo "$(DISTZIP)"; unzip -l $(DISTZIP)
+
+# The stripped library and shell, as they are in the archive, put through the shell test (needs volamos).
+test-dist: dist
+	@rm -rf build/dist/unpacked; mkdir -p build/dist/unpacked; unzip -q $(DISTZIP) -d build/dist/unpacked
+	@$(MAKE) -f Makefile test-shell-volamos LIB68K=build/dist/unpacked/$(DISTNAME)/Libs/sqlite3.library \
+	  SHELL68K=build/dist/unpacked/$(DISTNAME)/C/sqlite3
+	@rm -rf build/dist/unpacked

@@ -259,12 +259,15 @@ test-abi-volamos: gen-sfdc $(B)/abi_ref
 	@out=$$(cd build && volamos --cpu 68020 --ram 3M --stack 1M --libs-dir vlib -V ENV:venv amiga/stack_setting 900 1024) \
 	  && echo "abi: ... and a caller with 1 MB of its own stays on it: $$out" || { echo "abi: stack setting fallback, big caller: $$out"; exit 1; }
 
+# LIB68K and SHELL68K: the files under test (make -f Makefile.amiga test-dist gives those of the release archive).
+LIB68K   = build/amiga/sqlite3.library
+SHELL68K = build/amiga/sqlite3
 test-shell-volamos: $(B)/sqlite3-ours
 	$(MAKE) -f Makefile.amiga build/amiga/sqlite3.library build/amiga/sqlite3
-	@mkdir -p build/vlib && cp build/amiga/sqlite3.library build/vlib/
+	@mkdir -p build/vlib && cp $(LIB68K) build/vlib/sqlite3.library
 	@# both exit with 1: the script has errors in it on purpose (and ends with a line each must reach)
 	@cd test && ../$(B)/sqlite3-ours -batch :memory: ".read shell_test.sql" > ../$(B)/shell_ref.out 2> ../$(B)/shell_ref.err; [ $$? -eq 1 ]
-	@(cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib -V T1:../test --cwd T1: amiga/sqlite3 -batch :memory: ".read shell_test.sql") \
+	@(cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib -V T1:../test --cwd T1: ../$(SHELL68K) -batch :memory: ".read shell_test.sql") \
 	  > $(B)/shell_lib.all 2>&1; rc=$$?; [ $$rc -eq 1 ] || { echo "shell: the 68k shell exited with $$rc"; tail -5 $(B)/shell_lib.all; exit 1; }
 	@grep -aEv '^(Parse error|Runtime error|Error) ' $(B)/shell_lib.all | diff -a $(B)/shell_ref.out - > $(B)/shell.diff \
 	  && grep -aE '^(Parse error|Runtime error|Error) ' $(B)/shell_lib.all | diff $(B)/shell_ref.err - >> $(B)/shell.diff \
