@@ -161,7 +161,8 @@ def parse_param(text, idx):
     if m:  # function pointer
         name = m.group(2) or "xCallback%d" % idx
         return Param("%s(*%s)(%s)" % (m.group(1), name, m.group(3)), name, True)
-    text = re.sub(r"\s*\*\s*", " *", text).replace("* *", "**").strip()
+    text = re.sub(r"\s*\*\s*", " *", text)
+    text = re.sub(r"\*(?: \*)+", lambda m: m.group(0).replace(" ", ""), text).strip()
     toks = [t for t in re.findall(r"\w+", text) if t not in ("const", "volatile", "struct")]
     if set(toks) <= BUILTIN or len(toks) <= 1:  # unnamed in the header: a name is chosen after the whole list is known
         return Param(text, None)

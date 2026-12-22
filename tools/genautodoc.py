@@ -26,8 +26,8 @@ LIB = "sqlite3.library"
 WIDTH = 77
 SECTION, BODY = "   ", " " * 8
 
-CALLBACK_NOTE = ("The callback is called with the standard C convention, arguments on the stack, and runs on the library's "
-                 "stack. Declare it __saveds in a program compiled for small data. See --background--.")
+CALLBACK_NOTE = ("Callbacks are called with the standard C convention, arguments on the stack, and run on the stack SQLite is "
+                 "using. Declare them __saveds in a program compiled for small data. See --background--.")
 
 errors = []
 
@@ -44,6 +44,7 @@ class Doc:
     def __init__(self, name, args, result):
         self.name, self.args, self.result = name, args, result
         self.purpose, self.items, self.notes = "", {}, []
+        self.callbacks = False      # CALLBACKS: the program's functions are in a structure it passes
 
 
 def read_text(path):
@@ -85,10 +86,15 @@ def read_text(path):
         elif doc and line.startswith("NOTE "):
             doc.notes.append(line[5:])
             item = (doc.notes, len(doc.notes) - 1)
+        elif doc and line == "CALLBACKS":
+            doc.callbacks, item = True, None
         elif doc and not doc.purpose:
             doc.purpose, item = line, None
         else:
             error("%s:%d: cannot tell what this line is", path, n)
+    for d in docs.values():
+        if not d.purpose:
+            error("%s: %s has no line that says what it is for", path, d.name)
     return glossary, background, docs
 
 
@@ -125,6 +131,7 @@ def comment_of(raw, func):
 def unlink(text, links):
     """[target|text], [name] and [[anchor]] as plain text; the targets go to links."""
     text = re.sub(r"\[\[[^\[\]]*\]\]", "", text)
+    text = re.sub(r"\s*\(\[dateof:[^\[\]]*\]\)", "", text)      # their web pages put a date here
 
     def one(m):
         target, _, shown = m.group(1).partition("|")
@@ -404,10 +411,13 @@ class Page:
         return out + ["", BODY + "Library offset -%d (-$%x)" % (self.offset, self.offset)]
 
 
-def items(names, page, glossary):
+def items(names, page, glossary, used):
     out = []
     for n in names:
-        text = page.doc.items.get(n) or glossary.get(n)
+        text = page.doc.items.get(n)
+        if not text:
+            text = glossary.get(n)
+            used.add(n)
         if not text:
             error("%s: nothing says what %s is", page.name, n)
             continue
@@ -481,7 +491,7 @@ def main():
         f, d = p.func, p.doc
         title, text, mates = group[n]
         links = []
-        body = render(text, links)
+        body = render(text, links)      # for the links, even where the text itself is not shown
         page = [heading(n), ""]
         section(page, "NAME", fold("%s -- %s" % (n, d.purpose), BODY, BODY + "    "))
         section(page, "SYNOPSIS", p.synopsis(pages))
@@ -489,14 +499,14 @@ def main():
             section(page, "FUNCTION", [(BODY + l).rstrip() for l in [title, ""] + body])
         else:
             section(page, "FUNCTION", fold("See %s(), which describes this function too (\"%s\")." % (mates[0].name, title)))
-        section(page, "INPUTS", items(d.args[:len(f.params)], p, glossary) +
+        section(page, "INPUTS", items(d.args[:len(f.params)], p, glossary, used) +
                 (fold("... - the arguments that go with %s." % d.args[-2]) if f.variadic else []))
         if d.result:
-            section(page, "RESULT", items([d.result], p, glossary))
+            section(page, "RESULT", items([d.result], p, glossary, used))
         for i in set(d.items) - set(d.args) - {d.result}:
             error("%s: %s is described, but not an argument or the result", n, i)
         notes = list(d.notes)
-        if any(q.fnptr for q in f.params):
+        if d.callbacks or any(q.fnptr for q in f.params):
             notes.append(CALLBACK_NOTE)
         if mates[0] is p:
             gone = [l for l in dict.fromkeys(links) if l in funcs and l not in exported]
@@ -510,7 +520,6 @@ def main():
         see = [s for s in dict.fromkeys(see) if s in exported and s != n]
         section(page, "SEE ALSO", fold(", ".join(s + "()" for s in see)))
         out.append("\n".join(page).rstrip() + "\n")
-        used |= set(d.args) | {d.result}
     for g in sorted(set(glossary) - used):
         error("the glossary's %s is not used", g)
 
@@ -522,7 +531,10 @@ def main():
                 error("%s: a line of %d characters: %s", name, len(l), l.strip())
             if re.search(r"[^\x20-\x7e]", l):
                 error("%s: not plain ASCII: %s", name, l.strip())
-            if TAG.search(re.sub(r"<\w+ [^=>]*>", "", l)) or re.search(r"\^|&#?\w+;|\[\[|\]\]|\[[a-z][^\]]*\|", l) or re.search(r"\[(sqlite3_|SQLITE_)", l):
+            # Any tag, known or not; --background-- is ours, and has #include <...> in it.
+            if sheet is not out[1] and re.search(r"</?[A-Za-z]\w*(\s+\w+\s*=[^>]*)?/?>|dateof:", l):
+                error("%s: markup is left: %s", name, l.strip())
+            elif TAG.search(re.sub(r"<\w+ [^=>]*>", "", l)) or re.search(r"\^|&#?\w+;|\[\[|\]\]|\[[a-z][^\]]*\|", l) or re.search(r"\[(sqlite3_|SQLITE_)", l):
                 error("%s: markup is left: %s", name, l.strip())
     if errors:
         return finish()
