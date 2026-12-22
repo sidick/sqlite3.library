@@ -68,7 +68,7 @@ These are the differences from a static SQLite:
     `sqlite3_reset_auto_extension`;
   - most deprecated calls, such as `sqlite3_trace`, `sqlite3_profile` and `sqlite3_soft_heap_limit`
     (common ones such as `sqlite3_get_table` stay);
-  - `sqlite3_test_control`;
+  - `sqlite3_test_control`, and the internal `sqlite3_os_init` and `sqlite3_os_end`;
   - what this build does not compile in, such as sessions and loadable extensions.
 
   `build/gen/not-exported.txt` lists them all (`interface/excluded.txt` has the reasons for the first three).

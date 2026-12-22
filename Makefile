@@ -194,6 +194,8 @@ update-interface: gen
 # client header is compiled for the 68k to prove the inline stubs accept it.
 SFDCBIN = $(TOOLCHAIN)/bin/sfdc
 SFDC    = $(SFDCBIN) --target=m68k-amigaos -q
+# The calls use the macros in inline/sqlite3_fp.h, not the toolchain's (tools/genif.py, fp_macros).
+LPNAMES = sed 's/LP\([0-9]\)/SQLITE3_LP\1/'
 SFDCVBCC = $(SFDCBIN) -q --target=m68kvbcc-unknown-amigaos
 SFDCOUT = $(GEN)/inline/sqlite3.h $(GEN)/clib/sqlite3_protos.h $(GEN)/lvo/sqlite3_lib.i \
           $(GEN)/inline/sqlite3_vbcc.h
@@ -202,7 +204,7 @@ SFDCOUT = $(GEN)/inline/sqlite3.h $(GEN)/clib/sqlite3_protos.h $(GEN)/lvo/sqlite
 # includes have changed": it is remade when what gen makes for clients has changed, when an sfdc output is missing, when
 # sfdc is newer, or when the sfdc commands are others (the stamp holds them).
 SFDCFORCE = $(if $(filter-out $(wildcard $(SFDCOUT)),$(SFDCOUT)),FORCE)
-ifneq ($(shell cat $(GEN)/.sfdc-stamp 2>/dev/null),$(strip $(SFDC) / $(SFDCVBCC)))
+ifneq ($(shell cat $(GEN)/.sfdc-stamp 2>/dev/null),$(strip $(SFDC) / $(SFDCVBCC) / lpnames))
 SFDCFORCE = FORCE
 endif
 # What a client includes of the generator's output (the library's own files are tracked by its objects, and
@@ -212,11 +214,12 @@ gen-sfdc: $(GEN)/.sfdc-stamp
 $(GEN)/.sfdc-stamp: $(GENCLIENT) $(SFDCBIN) $(SFDCFORCE)
 	@rm -f $@          # first, as for gen's stamp
 	@mkdir -p $(GEN)/inline $(GEN)/clib $(GEN)/lvo
-	$(SFDC) --mode=macros -o $(GEN)/inline/sqlite3.h $(GEN)/sqlite3.sfd
+	$(SFDC) --mode=macros -o $@.tmp $(GEN)/sqlite3.sfd
+	@$(LPNAMES) $@.tmp > $(GEN)/inline/sqlite3.h && rm $@.tmp
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i $(GEN)/sqlite3.sfd
 	$(SFDCVBCC) --mode=macros -o $(GEN)/inline/sqlite3_vbcc.h $(GEN)/sqlite3.sfd
-	@echo '$(strip $(SFDC) / $(SFDCVBCC))' > $@
+	@echo '$(strip $(SFDC) / $(SFDCVBCC) / lpnames)' > $@
 
 test-abi-68k: gen gen-sfdc
 	$(TOOLCHAIN)/bin/m68k-amigaos-gcc -noixemul -m68020-60 -msoft-float -Os -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc \

@@ -104,7 +104,7 @@ $(B)/abi_client: test/abi_client.c $(B)/softfloat.o $(GENSTAMP)
 # (lib_multi), the library stack's size setting (stack_setting), a power cut (crash_test).
 CLIENTS = lib_dead lib_multi stack_setting crash_test
 $(addprefix $(B)/,$(CLIENTS)): $(B)/%: test/%.c $(GENSTAMP) src/version.h
-	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -Wno-unused-local-typedefs -I$(GEN) -I$(SQLITE) -Isrc -o $@ $<
+	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc -o $@ $<
 
 # The shipped soft-float object on the 68k, against vectors the host's hardware made (make test-softfloat-68k in Makefile).
 $(B)/softfloat_68k: test/softfloat_68k.c $(B)/softfloat.o
@@ -190,7 +190,7 @@ dist: dist-remove $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP
 # built by gcc with the archive's headers and link library alone. gcc must also take proto/sqlite3.h, the name Amiga
 # programmers expect; vbcc, if it is there, builds the boundary client that way. Neither may warn about the headers.
 UNPACKED = build/dist-test/$(DISTNAME)
-test-dist: dist $(if $(wildcard $(TOOLCHAIN)/bin/vc),$(B)/vbcc.config)
+test-dist: dist $(B)/softfloat.o $(if $(wildcard $(TOOLCHAIN)/bin/vc),$(B)/vbcc.config)
 	@rm -rf build/dist-test; mkdir -p build/dist-test; unzip -q $(DISTZIP) -d build/dist-test
 	@$(MAKE) -f Makefile test-shell-volamos LIB68K=$(UNPACKED)/Libs/sqlite3.library SHELL68K=$(UNPACKED)/C/sqlite3
 	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -o build/dist-test/link_client test/link_client.c \
@@ -203,12 +203,20 @@ test-dist: dist $(if $(wildcard $(TOOLCHAIN)/bin/vc),$(B)/vbcc.config)
 	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -c -o build/dist-test/nolibbase.o build/dist-test/nolibbase.c
 	@echo '#include <clib/sqlite3_protos.h>' > build/dist-test/clib.c
 	$(CC) -Os $(CPU) -Wall -Werror -DSQLITE3_BUILD_STUBS -I$(UNPACKED)/Developer/include -c -o build/dist-test/clib.o build/dist-test/clib.c
+	@# the boundary client by gcc, with a library base that is a function call
+	@cp src/version.h build/dist-test/; { printf '%s\n' '#include <proto/exec.h>' 'extern struct Library **get_base(void);' \
+	  '#define __NOLIBBASE__' '#define SQLite3Base (*get_base())' '#include <proto/sqlite3.h>' '#undef __NOLIBBASE__'; \
+	  sed '/^struct Library \*SQLite3Base;/d' test/abi_client.c; \
+	  printf '%s\n' 'static struct Library *the_base;' '__attribute__((noinline)) struct Library **get_base(void){' \
+	  '  __asm volatile ("moveq #0,d0; moveq #0,d1; suba.l a0,a0; suba.l a1,a1" ::: "d0", "d1", "a0", "a1");' '  return &the_base; }'; } > build/dist-test/abi_client_gcc.c
+	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -o build/dist-test/abi_client_gcc build/dist-test/abi_client_gcc.c $(B)/softfloat.o
+	@$(MAKE) -s -f Makefile build/host/abi_ref && build/host/abi_ref > build/dist-test/abi_ref.out
+	@(cd build/dist-test && volamos --cpu 68020 --stack 4096 --libs-dir $(DISTNAME)/Libs abi_client_gcc) > build/dist-test/abi_gcc.out 2>&1; \
+	  diff build/dist-test/abi_ref.out build/dist-test/abi_gcc.out && echo "dist: a gcc client whose library base is a function call prints what the host's does"
 	@if [ ! -x $(TOOLCHAIN)/bin/vc ]; then echo 'dist: vbcc check skipped: no vc in the toolchain'; exit 0; fi; \
-	{ echo '#include <proto/sqlite3.h>'; cat test/abi_client.c; } > build/dist-test/abi_client.c; cp src/version.h build/dist-test/; \
+	{ echo '#include <proto/sqlite3.h>'; cat test/abi_client.c; } > build/dist-test/abi_client.c; \
 	out=$$($(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(UNPACKED)/Developer/include -o build/dist-test/abi_client_vbcc \
 	  build/dist-test/abi_client.c -lmieee 2>&1) && ! echo "$$out" | grep -q 'in line .* of ".*sqlite3' || { echo "dist: vbcc failed or warned:"; echo "$$out"; exit 1; }; \
-	$(MAKE) -s -f Makefile build/host/abi_ref && build/host/abi_ref > build/dist-test/abi_ref.out \
-	  && (cd build/dist-test && volamos --cpu 68020 --stack 4096 --libs-dir $(DISTNAME)/Libs abi_client_vbcc) > build/dist-test/abi_vbcc.out 2>&1 \
-	  && diff build/dist-test/abi_ref.out build/dist-test/abi_vbcc.out \
-	  && echo "dist: a vbcc client built with the archive's headers prints what the host's does" \
-	  || { echo "dist: the vbcc client failed or differs from the host's"; exit 1; }
+	$(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(UNPACKED)/Developer/include -c -o build/dist-test/nolibbase_vbcc.o build/dist-test/nolibbase.c || exit 1; \
+	(cd build/dist-test && volamos --cpu 68020 --stack 4096 --libs-dir $(DISTNAME)/Libs abi_client_vbcc) > build/dist-test/abi_vbcc.out 2>&1; \
+	diff build/dist-test/abi_ref.out build/dist-test/abi_vbcc.out && echo "dist: a vbcc client built with the archive's headers prints what the host's does"

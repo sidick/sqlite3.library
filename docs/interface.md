@@ -62,10 +62,10 @@ belongs to the library, not to any one client.
 Compiler-specific files (inlines, pragmas, stubs, `clib`, LVOs) come from the SFD with `sfdc`, so
 other compilers and OS4, MorphOS and AROS builds need only the SFD.
 
-The toolchain's `inline/macros.h` has the call macros for callback-taking functions only up to
-`LP6FP`, `LP3NRFP` and one or two function pointers. `create_function_v2` is `LP9FP4`. The generator
-writes the missing shapes (`sqlite3_fp.h`, `#ifndef`-guarded so the toolchain's win) in the same form
-as its own.
+The toolchain's `inline/macros.h` lacks some of the call macros sfdc's output uses (`create_function_v2` is `LP9FP4`),
+and some of those it has work out the library base after loading the argument registers, so a program whose
+`SQLite3Base` is a macro that calls a function would pass garbage. The generator writes its own for every shape
+used (`sqlite3_fp.h`), named `SQLITE3_LP...`, and the build puts those names into sfdc's output.
 
 ## Updating for a new SQLite
 

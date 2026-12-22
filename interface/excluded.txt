@@ -1,12 +1,12 @@
 # Public functions the library does not export, one per line, with the reason.
 # A function in neither this file nor entries.txt stops the generator, so that
-# an upstream addition is decided on, not missed.
+# an upstream addition is decided on, not missed. The rest, from the blank line on, is shipped to users.
+
 sqlite3_test_control    # testing hook, takes per-option varargs; not for clients
-sqlite3_os_init         # SQLite calls it itself; the library provides it
+sqlite3_os_init         # internal: SQLite calls it itself
 sqlite3_os_end          # the same
-# Deprecated by upstream: a new library does not need to carry them, and a
-# vector, once given out, is permanent. (Other deprecated-but-common calls,
-# such as sqlite3_get_table, stay.)
+# Deprecated by upstream. (Other deprecated-but-common calls, such as
+# sqlite3_get_table, stay.)
 sqlite3_aggregate_count    # deprecated
 sqlite3_expired            # deprecated
 sqlite3_transfer_bindings  # deprecated
@@ -17,8 +17,7 @@ sqlite3_soft_heap_limit    # deprecated, use sqlite3_soft_heap_limit64
 sqlite3_trace              # deprecated, use sqlite3_trace_v2
 sqlite3_profile            # deprecated, use sqlite3_trace_v2
 # Registered with SQLite and kept after the call returns, so they would point
-# into a client that may exit. They can be added later (the list only grows)
-# once the dead-client reaper can undo them.
+# into a client that may exit.
 sqlite3_auto_extension
 sqlite3_cancel_auto_extension
 sqlite3_reset_auto_extension

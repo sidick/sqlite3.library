@@ -28,7 +28,8 @@ Writing programs
   The headers work with gcc and vbcc.
 
   gcc:   link with -noixemul and -lsqlite3 (in Developer/lib). It opens the
-         library before main() and closes it at exit.
+         library before main() and closes it at exit. A program that uses
+         doubles without an FPU also needs -lm.
   Other: define struct Library *SQLite3Base and call
          OpenLibrary("sqlite3.library", 1) first. With __NOLIBBASE__ defined
          the header does not declare SQLite3Base; declare it before the
