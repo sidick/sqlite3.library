@@ -15,18 +15,15 @@ test-host: test-lockmgr test-localtime test-softfloat $(B)/vfs_test
 	@if [ -x $(TOOLCHAIN)/bin/m68k-amigaos-nm ]; then $(MAKE) test-abi; else echo 'test-abi skipped: no 68k toolchain at $(TOOLCHAIN)'; fi
 
 test-localtime: test/localtime_test.c src/os_time.c
-	@mkdir -p $(B)
 	$(CC) -O2 -DAMI_LOCALTIME=ami_localtime -o $(B)/localtime_test test/localtime_test.c src/os_time.c
 	$(B)/localtime_test
 
 # Our own double arithmetic against the host's, bit for bit. The default is a few seconds; the full run
 # (667 million checks, minutes) is test-softfloat-full and is what to run after touching src/softfloat.c.
 test-softfloat: test/softfloat_test.c src/softfloat.c
-	@mkdir -p $(B)
 	$(CC) -O2 -std=c99 -DSF_PREFIX=sf_ -DN_ITER=1000000 -o $(B)/softfloat_test test/softfloat_test.c src/softfloat.c -lm
 	$(B)/softfloat_test
 test-softfloat-full: test/softfloat_test.c src/softfloat.c
-	@mkdir -p $(B)
 	$(CC) -O2 -std=c99 -DSF_PREFIX=sf_ -DN_ITER=20000000 -o $(B)/softfloat_test_full test/softfloat_test.c src/softfloat.c -lm
 	$(B)/softfloat_test_full
 
@@ -34,7 +31,6 @@ test-softfloat-full: test/softfloat_test.c src/softfloat.c
 # VEC_N iterations, about 12 vectors each (28 bytes): the default is a minute under volamos; VEC_N=300000 for the full set.
 VEC_N ?= 40000
 test-softfloat-68k: test/softfloat_golden.c
-	@mkdir -p $(B)
 	$(CC) -O2 -o $(B)/softfloat_golden test/softfloat_golden.c -lm
 	$(B)/softfloat_golden $(B)/softfloat.vec $(VEC_N)
 	$(MAKE) -f Makefile.amiga build/amiga/softfloat_68k
@@ -48,7 +44,6 @@ $(B)/lockmgr_test: test/lockmgr_test.c src/lockmgr.c src/lockmgr.h
 
 # SQLite itself is compiled once; it only changes with the pinned version or the options header
 $(B)/sqlite3.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h
-	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -w -c -o $@ $(SQLITE)/sqlite3.c
 
 $(B)/vfs_test: test/vfs_test.c test/os_posix.c src/amivfs.c src/lockmgr.c src/os_init.c $(B)/sqlite3.o src/*.h
@@ -71,6 +66,7 @@ test-asan: build/asan/vfs_test
 
 clean:
 	rm -rf build
+	mkdir -p $(B)       # as above: a goal after clean needs it
 
 # ---- sqllogictest differential: the same scripts through stock SQLite and through ours -------------
 # The corpus is fetched sparsely into third_party/sqllogictest (tools/fetch-slt.sh).
@@ -273,7 +269,7 @@ SHELL68K = build/amiga/sqlite3
 LINK68K  = build/amiga/link_client
 # Runs a link_client that is already built.
 test-link-client:
-	@mkdir -p $(B) build/vlib && cp $(LIB68K) build/vlib/sqlite3.library
+	@mkdir -p build/vlib && cp $(LIB68K) build/vlib/sqlite3.library
 	@(cd build && volamos --cpu 68020 --stack 4096 --libs-dir vlib ../$(LINK68K)) > $(B)/link_client.out 2>&1 \
 	  && [ "$$(cat $(B)/link_client.out)" = 'step 101: text-42 81985529216486895 5' ] \
 	  && echo 'abi: link_client (libsqlite3.a: auto-open, bare sqlite3_free as a destructor) as expected' \

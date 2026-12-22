@@ -5,8 +5,10 @@ SIZE      = $(TOOLCHAIN)/bin/m68k-amigaos-size
 SQLITE    = third_party/sqlite
 B         = build/amiga
 $(shell mkdir -p $(B))
-# Nothing an earlier compiler made is kept: no rule depends on the compiler.
-$(if $(wildcard $(CC)),$(shell find $(B) -type f ! -newer $(CC) -exec rm -f {} +))
+# What everything compiled here depends on besides its sources: these settings, and the toolchain itself. TOOLSTAMP
+# holds the checksums of its programs and libraries, and is written only when they (or TOOLCHAIN) change.
+TOOLSTAMP = $(B)/.toolchain
+SETTINGS  = Makefile.amiga toolchain.mk $(TOOLSTAMP)
 # One library file for every 68020+: soft float, -Os (measured: FPU code gains almost nothing).
 CPU       = -m68020-60 -msoft-float -noixemul
 CFLAGS    = -Os $(CPU) -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Isrc -I$(SQLITE)
@@ -14,31 +16,28 @@ SQLCFLAGS = $(CFLAGS) -DSQLITE_CUSTOM_INCLUDE=amiga_sqlite_config.h -w
 
 OBJS = $(B)/sqlite3.o $(B)/softfloat.o $(B)/os_time.o $(B)/amivfs.o $(B)/lockmgr.o $(B)/os_init.o $(B)/os_dos.o $(B)/os_exec.o
 
-.PHONY: all clean
+.PHONY: all clean FORCE
 all: $(B)/sqlite3.library $(B)/sqlite3 $(B)/sqlite3-static $(B)/amiga_test $(B)/launcher $(B)/slt $(B)/exit_test
 
-$(B)/sqlite3.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h
-	@mkdir -p $(B)
+$(B)/sqlite3.o: $(SQLITE)/sqlite3.c src/amiga_sqlite_config.h $(SETTINGS)
 	$(CC) $(SQLCFLAGS) -c -o $@ $(SQLITE)/sqlite3.c
 
-$(B)/%.o: src/%.c Makefile.amiga
-	@mkdir -p $(B)
+$(B)/%.o: src/%.c $(SETTINGS)
 	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 # The arithmetic is the hot path of any REAL-heavy statement: -O3 costs 8 KB and saves about a third of the time.
-$(B)/softfloat.o: src/softfloat.c Makefile.amiga
-	@mkdir -p $(B)
+$(B)/softfloat.o: src/softfloat.c $(SETTINGS)
 	$(CC) $(CFLAGS) -O3 -MMD -MP -c -o $@ $<
 
 # The static shell is SQLite's own shell.c with SQLite linked in, built with the same options, main renamed.
 # (The shell that uses sqlite3.library is $(B)/sqlite3, below.)
-$(B)/shell.o: $(SQLITE)/shell.c src/amiga_sqlite_config.h
+$(B)/shell.o: $(SQLITE)/shell.c src/amiga_sqlite_config.h $(SETTINGS)
 	$(CC) $(SQLCFLAGS) -include amiga_sqlite_config.h -Dmain=sqlite_shell_main -c -o $@ $(SQLITE)/shell.c
 
-$(B)/shell_main.o: shell/shell_main.c src/*.h
+$(B)/shell_main.o: shell/shell_main.c src/*.h $(SETTINGS)
 	$(CC) $(CFLAGS) -c -o $@ shell/shell_main.c
 
-$(B)/compat.o: shell/compat.c
+$(B)/compat.o: shell/compat.c $(SETTINGS)
 	$(CC) $(CFLAGS) -c -o $@ shell/compat.c
 
 $(B)/sqlite3-static: $(OBJS) $(B)/shell.o $(B)/shell_main.o $(B)/compat.o
@@ -48,7 +47,7 @@ $(B)/sqlite3-static: $(OBJS) $(B)/shell.o $(B)/shell_main.o $(B)/compat.o
 $(B)/amiga_test: test/amiga_test.c $(OBJS) src/*.h
 	$(CC) $(CFLAGS) -o $@ test/amiga_test.c $(OBJS)
 
-$(B)/launcher: test/launcher.c
+$(B)/launcher: test/launcher.c $(SETTINGS)
 	$(CC) $(CFLAGS) -o $@ test/launcher.c
 
 $(B)/exit_test: test/exit_test.c $(OBJS) src/*.h
@@ -56,17 +55,23 @@ $(B)/exit_test: test/exit_test.c $(OBJS) src/*.h
 
 # sqllogictest runner for the Amiga (corpus: tools/fetch-slt.sh). Same runner source as the host build.
 SLTSRC = third_party/sqllogictest/src
-$(B)/slt-renamed.o: $(SLTSRC)/sqllogictest.c
+$(B)/slt-renamed.o: $(SLTSRC)/sqllogictest.c $(SETTINGS)
 	$(CC) $(CFLAGS) -w -DOMIT_ODBC=1 -DSQLITE_NO_SYNC=1 -Dmain=slt_main -I$(SLTSRC)/../../sqlite -c -o $@ $<
-$(B)/md5.o: $(SLTSRC)/md5.c
+$(B)/md5.o: $(SLTSRC)/md5.c $(SETTINGS)
 	$(CC) $(CFLAGS) -w -c -o $@ $<
-$(B)/slt_main.o: test/slt_main.c
+$(B)/slt_main.o: test/slt_main.c $(SETTINGS)
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(B)/slt: $(B)/slt-renamed.o $(B)/md5.o $(B)/slt_main.o $(OBJS)
 	$(CC) $(CPU) -o $@ $^
 
 clean:
 	rm -rf build/amiga
+	mkdir -p $(B)       # as above: a goal after clean needs it
+
+$(TOOLSTAMP): FORCE
+	@{ echo '$(TOOLCHAIN)'; cksum $(CC) $$(for p in cc1 as ld; do $(CC) -print-prog-name=$$p; done; \
+	  for l in libgcc.a libc.a libm.a; do $(CC) $(CPU) -print-file-name=$$l; done); } > $@.new; \
+	  if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
 # ---- sqlite3.library ------------------------------------------------------------------------
 # The generated files (build/gen) are made on demand by the host Makefile. lib_main.o must come first: its first
@@ -88,9 +93,9 @@ FORCE:
 $(GEN)/lib_entries.c $(GEN)/lib_entries.h $(GEN)/lib_table.inc: $(GENSTAMP)
 	@:                 # a recipe, so that make looks at their times again after the sub-make
 
-$(B)/lib_entries.o: $(GEN)/lib_entries.c $(GEN)/lib_entries.h Makefile.amiga
+$(B)/lib_entries.o: $(GEN)/lib_entries.c $(GEN)/lib_entries.h $(SETTINGS)
 	$(CC) $(CFLAGS) -MMD -MP -I$(GEN) -c -o $@ $<
-$(B)/lib_main.o: src/lib_main.c $(GEN)/lib_table.inc $(GEN)/lib_entries.h Makefile.amiga
+$(B)/lib_main.o: src/lib_main.c $(GEN)/lib_table.inc $(GEN)/lib_entries.h $(SETTINGS)
 	$(CC) $(CFLAGS) -MMD -MP -I$(GEN) -c -o $@ $<
 -include $(wildcard $(B)/*.d)
 
@@ -105,7 +110,7 @@ $(B)/abi_client: test/abi_client.c $(B)/softfloat.o $(GENSTAMP)
 # Single-file test programs that open the library at LIB_VERSION: a dead client (lib_dead), several at once
 # (lib_multi), the library stack's size setting (stack_setting), a power cut (crash_test).
 CLIENTS = lib_dead lib_multi stack_setting crash_test
-$(addprefix $(B)/,$(CLIENTS)): $(B)/%: test/%.c $(GENSTAMP) src/version.h
+$(addprefix $(B)/,$(CLIENTS)): $(B)/%: test/%.c $(GENSTAMP) src/version.h $(SETTINGS)
 	$(CC) -Os $(CPU) -Wall -Wno-unused-parameter -I$(GEN) -I$(SQLITE) -Isrc -o $@ $<
 
 # The shipped soft-float object on the 68k, against vectors the host's hardware made (make test-softfloat-68k in Makefile).
@@ -115,8 +120,7 @@ $(B)/softfloat_68k: test/softfloat_68k.c $(B)/softfloat.o
 # ---- the boundary client built with vbcc, a second compiler ---------------------------------------
 # The toolchain's vc.config names the build machine's directories; this is a copy pointing at TOOLCHAIN.
 # vbcc's own soft-float calls the system math library; the point here is the call boundary, not the arithmetic.
-$(B)/vbcc.config: $(TOOLCHAIN)/bin/vc.config Makefile.amiga
-	@mkdir -p $(B)
+$(B)/vbcc.config: $(TOOLCHAIN)/bin/vc.config $(SETTINGS)
 	sed 's#/Users/runner/m68k-amigaos-gcc-16.2#$(TOOLCHAIN)#g' $< > $@
 	@[ '$(TOOLCHAIN)' = /Users/runner/m68k-amigaos-gcc-16.2 ] || ! grep -q /Users/runner $@ || { echo "vc.config names a build directory this rule does not know; fix the sed"; rm $@; exit 1; }
 
@@ -132,7 +136,7 @@ STUBDIR  = $(B)/stubs
 STUBCFLAGS = -Os $(CPU) -Wall -DSQLITE3_BUILD_STUBS -I$(abspath $(GEN)) -I$(abspath $(SQLITE)) -I$(abspath src)
 
 # sfdc's own auto-open is not used: libnix's list opens every library at one version (src/stub_autoopen.c).
-$(STUBDIR)/.stamp: $(GENSTAMP) Makefile.amiga
+$(STUBDIR)/.stamp: $(GENSTAMP) $(SETTINGS)
 	rm -rf $(STUBDIR); mkdir -p $(STUBDIR)
 	$(SFDC) --mode=stubs -o '$(STUBDIR)/%f.c' $(GEN)/sqlite3.sfd
 	@touch $@
@@ -150,10 +154,10 @@ $(B)/link_client: test/link_client.c $(B)/libsqlite3.a $(B)/softfloat.o
 # SQLite's shell.c unchanged, against the client header and the link library. shell/lib_shell.h declares
 # the few functions it calls that the library does not export, and shell/lib_glue.c stubs them; libnix's
 # swapstack.o gives the shell's own code 32 KB (__stack in lib_glue.c).
-$(B)/shell_lib.o: $(SQLITE)/shell.c shell/lib_shell.h src/amiga_sqlite_config.h $(GENSTAMP)
+$(B)/shell_lib.o: $(SQLITE)/shell.c shell/lib_shell.h src/amiga_sqlite_config.h $(GENSTAMP) $(SETTINGS)
 	$(CC) -Os $(CPU) -w -DSQLITE_UNTESTABLE -I$(GEN) -Isrc -Ishell -include amiga_sqlite_config.h -include lib_shell.h -c -o $@ $(SQLITE)/shell.c
 
-$(B)/lib_glue.o: shell/lib_glue.c shell/lib_shell.h $(GENSTAMP)
+$(B)/lib_glue.o: shell/lib_glue.c shell/lib_shell.h $(GENSTAMP) $(SETTINGS)
 	$(CC) -Os $(CPU) -Wall -I$(GEN) -Isrc -Ishell -c -o $@ shell/lib_glue.c
 
 $(B)/sqlite3: $(B)/shell_lib.o $(B)/lib_glue.o $(B)/compat.o $(B)/softfloat.o $(B)/libsqlite3.a
@@ -182,20 +186,22 @@ endif
 DISTHEADERS = inline/sqlite3.h inline/sqlite3_macros.h inline/sqlite3_vbcc.h proto/sqlite3.h clib/sqlite3_protos.h lvo/sqlite3_lib.i
 STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
 
-.PHONY: dist dist-remove test-dist
-dist-remove:
+.PHONY: dist dist-check dist-remove test-dist
+# before anything is removed or built
+dist-check:
+	@grep -q "^Version:  *$(LIBVER)\$$" $(DISTREADME) || { echo "dist: $(DISTREADME) is not for version $(LIBVER)"; exit 1; }
+	@v="SQLite $$(sed -n 's/^.define SQLITE_VERSION  *"\(.*\)"/\1/p' $(SQLITE)/sqlite3.h)"; \
+	  [ "$$(grep -o 'SQLite 3\.[0-9.]*[0-9]' $(DISTREADME) | sort -u)" = "$$v" ] || { echo "dist: $(DISTREADME) does not say $$v"; exit 1; }
+dist-remove: dist-check
 	rm -rf $(DISTDIR) $(DISTLHA) build/dist/$(notdir $(DISTREADME))
-# (Not with the 68k CC and CFLAGS, which make passes on if the caller has them in the environment.)
+# (In a clean environment: make passes on this makefile's CC and CFLAGS, the 68k ones, if the caller has them set.)
 $(LHABUILT):
 	rm -rf build/tools/lha-src; mkdir -p build/tools/lha-src
 	cd build/tools/lha-src && git init -q && git fetch -q --depth 1 $(LHA_REPO) $(LHA_COMMIT) && git checkout -q FETCH_HEAD && \
-	  { env -u CC -u CFLAGS -u CPPFLAGS -u LDFLAGS -u MAKEFLAGS sh -c 'autoreconf -fi && ./configure && make' > ../lha.log 2>&1 || \
+	  { env -i PATH="$$PATH" HOME="$$HOME" sh -c 'autoreconf -fi && ./configure && $(MAKE_COMMAND)' > ../lha.log 2>&1 || \
 	    { tail -20 ../lha.log; exit 1; }; }
 	mv build/tools/lha-src/src/lha $@; rm -rf build/tools/lha-src
 dist: dist-remove $(filter $(LHABUILT),$(LHA)) $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE THIRD-PARTY-NOTICES release/README.txt $(DISTREADME) examples/notes.c
-	@grep -q "^Version:  *$(LIBVER)\$$" $(DISTREADME) || { echo "dist: $(DISTREADME) is not for version $(LIBVER)"; exit 1; }
-	@v="SQLite $$(sed -n 's/^.define SQLITE_VERSION  *"\(.*\)"/\1/p' $(SQLITE)/sqlite3.h)"; for f in $(DISTREADME) src/version.h; do \
-	  [ "$$(grep -o 'SQLite 3\.[0-9.]*[0-9]' $$f | sort -u)" = "$$v" ] || { echo "dist: $$f does not say $$v"; exit 1; }; done
 	@$(MAKE) -s -f Makefile check-interface
 	mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
 	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Developer/examples $(DISTDIR)/Docs
