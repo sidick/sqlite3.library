@@ -125,6 +125,7 @@ Two setups can lose one:
   All but `test-lib-on-amigaos.sh` need the disk images and config that `research/phase0/fs-matrix.sh`
   builds, and use the Kickstart ROM it was given (`ROM`). `test-lib-on-amigaos.sh` takes `ROM` itself.
   Both default to volamos's A1200 3.1 ROM in `~/src/volamos/assets`.
+- **On a real Amiga**, by hand: the release archive's library and shell, on an A1200 with Workbench 3.3.
 - **sqllogictest** (`tools/fetch-slt.sh`, `tools/slt-*.sh`): results compared with host SQLite.
 
 ## Documentation
