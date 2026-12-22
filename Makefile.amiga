@@ -203,12 +203,12 @@ test-dist: dist $(if $(wildcard $(TOOLCHAIN)/bin/vc),$(B)/vbcc.config)
 	  -L$(UNPACKED)/Developer/lib -lsqlite3
 	@$(MAKE) -s -f Makefile test-link-client LIB68K=$(UNPACKED)/Libs/sqlite3.library LINK68K=build/dist-test/link_client
 	@# the example, built with the command its comment gives
-	@cp $(UNPACKED)/Developer/examples/notes.c build/dist-test/; ln -s $(DISTNAME)/Developer build/dist-test/Developer; cd build/dist-test && \
-	  cmd=$$(sed -n 's/^\*\*   \(m68k-amigaos-gcc .*\)/\1/p' notes.c) && [ -n "$$cmd" ] && $(TOOLCHAIN)/bin/$$cmd -Wall -Werror && \
-	  notes() { volamos --cpu 68020 --stack 4096 --libs-dir $(DISTNAME)/Libs -V WORK:. --cwd WORK: notes notes.db "$$@"; echo "rc $$?"; } && \
-	  { notes add 'Buy a floppy'; notes add "Simon's disk"; notes list FLOPPY; notes delete 1; notes delete 1; notes list; notes; } 2>&1 | \
-	  sed 's/[0-9]\{4\}-[0-9-]* [0-9:]\{8\}/DATE/' > notes.out; printf '%s\n' 'added note 1' 'rc 0' 'added note 2' 'rc 0' '   1  DATE  Buy a floppy' 'rc 0' \
-	  'deleted note 1' 'rc 0' 'there is no note 1' 'rc 0' "   2  DATE  Simon's disk" 'rc 0' \
+	@cd $(UNPACKED) && \
+	  cmd=$$(sed -n 's/^\*\*   \(m68k-amigaos-gcc .*\)/\1/p' Developer/examples/notes.c) && [ -n "$$cmd" ] && $(abspath $(TOOLCHAIN))/bin/$$cmd -Wall -Werror && \
+	  notes() { volamos --cpu 68020 --stack 4096 --libs-dir Libs -V WORK:. --cwd WORK: notes notes.db "$$@"; echo "rc $$?"; } && \
+	  { notes list; notes add 'Buy a floppy'; notes add "Simon's disk"; notes list FLOPPY; notes delete 1x; notes delete 1; notes delete 1; notes list; notes; } 2>&1 | \
+	  sed 's/[0-9]\{4\}-[0-9-]* [0-9:]\{8\}/DATE/' > notes.out; printf '%s\n' 'notes: notes.db: unable to open database file' 'rc 10' 'added note 1' 'rc 0' 'added note 2' 'rc 0' '   1  DATE  Buy a floppy' 'rc 0' \
+	  'there is no note 1x' 'rc 0' 'deleted note 1' 'rc 0' 'there is no note 1' 'rc 0' "   2  DATE  Simon's disk" 'rc 0' \
 	  'usage: notes FILE add TEXT | list [WORD] | delete ID' 'rc 10' | diff - notes.out && echo 'dist: the example builds and runs as documented'
 	@{ echo '#include <proto/sqlite3.h>'; cat test/link_client.c; } > build/dist-test/proto_client.c
 	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -c -o build/dist-test/proto_client.o build/dist-test/proto_client.c
@@ -226,10 +226,11 @@ test-dist: dist $(if $(wildcard $(TOOLCHAIN)/bin/vc),$(B)/vbcc.config)
 	$(CC) -Os $(CPU) -Wall -Werror -Wno-unused-function -I$(UNPACKED)/Developer/include -o build/dist-test/abi_client_gcc build/dist-test/abi_client_gcc.c -lm
 	@$(MAKE) -s -f Makefile build/host/abi_ref && build/host/abi_ref > build/dist-test/abi_ref.out
 	@$(call run-client,abi_client_gcc); echo "dist: a gcc client whose library base is a function call prints what the host's does"
-	@# inline/sqlite3.h without sqlite3.h, after the toolchain's macros: it finds its own (the types are the client's to declare)
-	@printf '%s\n' '#include <exec/types.h>' '#include <inline/macros.h>' 'extern struct Library *SQLite3Base;' '#include <inline/sqlite3.h>' \
+	@# inline/sqlite3.h without sqlite3.h, alone and after the toolchain's macros: it finds its own (the types are the client's to declare)
+	@printf '%s\n' '#include <exec/types.h>' '#ifdef MACROS_FIRST' '#include <inline/macros.h>' '#endif' 'extern struct Library *SQLite3Base;' '#include <inline/sqlite3.h>' \
 	  'int f(void){ return sqlite3_libversion_number(); }' > build/dist-test/inline.c
 	$(CC) -Os $(CPU) -Wall -Werror -I$(UNPACKED)/Developer/include -c -o build/dist-test/inline.o build/dist-test/inline.c
+	$(CC) -Os $(CPU) -Wall -Werror -DMACROS_FIRST -I$(UNPACKED)/Developer/include -c -o build/dist-test/inline.o build/dist-test/inline.c
 	@if [ ! -x $(TOOLCHAIN)/bin/vc ]; then echo 'dist: vbcc check skipped: no vc in the toolchain'; exit 0; fi; \
 	{ echo '#include <proto/sqlite3.h>'; cat test/abi_client.c; } > build/dist-test/abi_client.c; \
 	vbcc() { out=$$($(TOOLCHAIN)/bin/vc +$(B)/vbcc.config -c99 -I$(UNPACKED)/Developer/include "$$@" 2>&1) && \

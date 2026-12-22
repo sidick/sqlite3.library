@@ -1,14 +1,14 @@
 /* notes: keeps one-line notes in an SQLite database. An example client of sqlite3.library.
 **
-**   notes FILE add TEXT      adds a note
+**   notes FILE add TEXT      adds a note, and makes FILE if it is not there
 **   notes FILE list [WORD]   lists the notes, or those with WORD in them
 **   notes FILE delete ID     deletes one
 **
 ** Two Shells can use one FILE at once: the library locks it between programs.
 **
-** To build it, with the archive's Developer drawer in the current directory:
+** To build it, from the drawer the archive unpacks to (the one with README.txt in it):
 **
-**   m68k-amigaos-gcc -noixemul -m68020 -O2 -IDeveloper/include -o notes notes.c -LDeveloper/lib -lsqlite3
+**   m68k-amigaos-gcc -noixemul -m68020 -O2 -IDeveloper/include -o notes Developer/examples/notes.c -LDeveloper/lib -lsqlite3
 **
 ** libsqlite3.a opens sqlite3.library before main() and closes it at exit, so everything here is SQLite's standard
 ** API. A program that calls OpenLibrary() itself differs only in that: see "Writing programs" in README.txt.
@@ -34,8 +34,11 @@ static sqlite3_stmt *prepare(sqlite3 *db, const char *sql, const char *text)
 /* Each command returns SQLITE_OK, or the error. sqlite3_finalize() returns the error its statement stopped with. */
 static int add(sqlite3 *db, const char *text)
 {
-  sqlite3_stmt *st = prepare(db, "INSERT INTO note(text) VALUES(?1)", text);
-  int rc;
+  sqlite3_stmt *st;
+  int rc = sqlite3_exec(db,
+      "CREATE TABLE IF NOT EXISTS note(id INTEGER PRIMARY KEY, added TEXT DEFAULT CURRENT_TIMESTAMP, text TEXT)", 0, 0, 0);
+  if( rc!=SQLITE_OK ) return rc;
+  st = prepare(db, "INSERT INTO note(text) VALUES(?1)", text);
   if( !st ) return sqlite3_errcode(db);
   sqlite3_step(st);
   rc = sqlite3_finalize(st);
@@ -56,7 +59,7 @@ static int list(sqlite3 *db, const char *word)
 
 static int delete(sqlite3 *db, const char *id)
 {
-  sqlite3_stmt *st = prepare(db, "DELETE FROM note WHERE id = CAST(?1 AS INTEGER)", id);
+  sqlite3_stmt *st = prepare(db, "DELETE FROM note WHERE id = ?1", id);
   int rc;
   if( !st ) return sqlite3_errcode(db);
   sqlite3_step(st);
@@ -80,16 +83,14 @@ int main(int argc, char **argv)
     return RETURN_ERROR;
   }
 
-  rc = sqlite3_open(argv[1], &db);
+  /* Only add makes a new database, so that a mistyped FILE is an error for the others. */
+  rc = sqlite3_open_v2(argv[1], &db, SQLITE_OPEN_READWRITE | (command==add ? SQLITE_OPEN_CREATE : 0), 0);
   if( rc==SQLITE_OK ){
     sqlite3_busy_timeout(db, 5000);          /* wait up to 5 seconds while another program is writing */
-    rc = sqlite3_exec(db,
-        "PRAGMA synchronous=EXTRA;"          /* the safest setting in a power cut: see Docs/durability.md */
-        "CREATE TABLE IF NOT EXISTS note(id INTEGER PRIMARY KEY, added TEXT DEFAULT CURRENT_TIMESTAMP, text TEXT);",
-        0, 0, 0);
+    rc = sqlite3_exec(db, "PRAGMA synchronous=EXTRA", 0, 0, 0);  /* safest in a power cut: see Docs/durability.md */
   }
   if( rc==SQLITE_OK ) rc = command(db, arg);
   if( rc!=SQLITE_OK ) printf("notes: %s: %s\n", argv[1], sqlite3_errmsg(db));
-  sqlite3_close(db);                         /* also needed when sqlite3_open() failed */
+  sqlite3_close(db);                         /* also needed when the open failed */
   return rc==SQLITE_OK ? RETURN_OK : RETURN_ERROR;
 }

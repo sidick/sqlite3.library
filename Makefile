@@ -217,8 +217,8 @@ $(GEN)/.sfdc-stamp: $(GENCLIENT) tools/sfdc-macros.sed $(SFDCBIN) $(SFDCFORCE)
 	@grep -q '^#ifndef SQLITE3_MACROS_H' $(GEN)/inline/sqlite3.h && grep -q '<inline/sqlite3_macros.h>' $(GEN)/inline/sqlite3.h && \
 	  ! grep -En 'inline/macros.h|[^_]LP[0-9]' $(GEN)/inline/sqlite3.h && \
 	  for m in $$(grep -o 'SQLITE3_LP[0-9A-Z]*' $(GEN)/inline/sqlite3.h | sort -u); do \
-	    grep -q "^#define $$m(" $(GEN)/inline/sqlite3_macros.h || { echo "$$m is not in inline/sqlite3_macros.h"; exit 1; }; done || \
-	  { echo "tools/sfdc-macros.sed or call_macros() does not match this sfdc's output ($@.tmp)"; exit 1; }
+	    grep -q "^#define $$m(" $(GEN)/inline/sqlite3_macros.h || { echo "$$m is not in inline/sqlite3_macros.h (call_macros() in tools/genif.py)"; exit 1; }; done || \
+	  { echo "tools/sfdc-macros.sed does not match this sfdc's output ($@.tmp)"; exit 1; }
 	@rm $@.tmp
 	$(SFDC) --mode=clib   -o $(GEN)/clib/sqlite3_protos.h $(GEN)/sqlite3.sfd
 	$(SFDC) --mode=lvo    -o $(GEN)/lvo/sqlite3_lib.i $(GEN)/sqlite3.sfd
