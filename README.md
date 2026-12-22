@@ -52,6 +52,8 @@ and include `sqlite3.h`, then do one of the following:
 - **Open it yourself.** Define `struct Library *SQLite3Base` and call
   `OpenLibrary("sqlite3.library", 1)`.
 
+[examples/notes.c](examples/notes.c) is a small complete program that does the first.
+
 After that, the SQLite API works as usual. 64-bit and double arguments are split into 32-bit halves by
 inline wrappers in the header, so the same library serves code built with or without FPU instructions,
 and with gcc or vbcc.

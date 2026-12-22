@@ -35,6 +35,9 @@ Writing programs
          the header does not declare SQLite3Base; declare it before the
          include, at file scope, since the header's inline functions use it.
 
+  Developer/examples/notes.c is a small complete program, with the command
+  that builds it.
+
   Developer/sfd/sqlite3.sfd describes the interface, for other compilers.
   Developer/include/lvo has the offsets for assembler, and clib/ the prototypes
   for stubs made from the SFD: compile those with SQLITE3_BUILD_STUBS defined.
