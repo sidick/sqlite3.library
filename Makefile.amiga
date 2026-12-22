@@ -169,7 +169,7 @@ STRIP    = $(TOOLCHAIN)/bin/m68k-amigaos-strip
 
 .PHONY: dist
 dist: $(B)/sqlite3.library $(B)/sqlite3 $(B)/libsqlite3.a $(GENSTAMP) LICENSE README.md
-	rm -rf build/dist; mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
+	rm -rf $(DISTDIR) $(DISTZIP); mkdir -p $(DISTDIR)/Libs $(DISTDIR)/C $(DISTDIR)/Developer/include $(DISTDIR)/Developer/lib \
 	  $(DISTDIR)/Developer/sfd $(DISTDIR)/Docs
 	$(STRIP) -o $(DISTDIR)/Libs/sqlite3.library $(B)/sqlite3.library
 	$(STRIP) -o $(DISTDIR)/C/sqlite3 $(B)/sqlite3

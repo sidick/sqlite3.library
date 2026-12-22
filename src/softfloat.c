@@ -13,6 +13,8 @@
 ** to double or back beyond what SQLite uses.
 **
 ** The code uses integers only. It must never use a double operation itself, or it would call itself.
+**
+** Written for this project, not taken from another implementation. MIT licence (see LICENSE).
 */
 #include <string.h>
 
